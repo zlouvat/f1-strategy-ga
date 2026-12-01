@@ -3,7 +3,8 @@ search.py -- brute-force search, used as ground truth to check the GA
 =====================================================================
 
 Only feasible for a small number of pit stops, but it proves whether the GA
-found the true optimum of the simulator.
+found the true optimum of the simulator. It searches plans only (no pit
+rules), so in reactive mode it checks the plan part of the GA's answer.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import itertools
 
 from f1strategy.config import RaceConfig
 from f1strategy.core.simulator import make_fitness
-from f1strategy.core.strategy import Stint, Strategy, is_valid
+from f1strategy.core.strategy import Stint, Strategy, assign_tyre_sets, is_valid
 
 
 def exhaustive_search(cfg: RaceConfig, max_stops: int = 2) -> tuple[Strategy, float, int]:
@@ -31,8 +32,8 @@ def exhaustive_search(cfg: RaceConfig, max_stops: int = 2) -> tuple[Strategy, fl
             if not all(cfg.min_stint <= L <= cfg.max_stint for L in lengths):
                 continue
             for comps in itertools.product(cfg.compounds, repeat=stops + 1):
-                s = [Stint(c, L) for c, L in zip(comps, lengths)]
-                if not is_valid(s, cfg):
+                s = assign_tyre_sets([Stint(c, L) for c, L in zip(comps, lengths)], cfg)
+                if s is None or not is_valid(s, cfg):
                     continue
                 checked += 1
                 t = race_time(s)

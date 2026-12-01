@@ -10,106 +10,142 @@ Compounds used:  Soft 511 laps / 30 stints (longest 25),  Medium 439 laps / 19 s
 ======================================================================================
 Calibration: model parameters estimated from the real laps (see calibration.py)
 ======================================================================================
-Clean laps used: 1061 of 1310. Dropped:
+Clean laps used: 1058 of 1310. Dropped:
      20  lap 1 (standing start)
      84  in-lap or out-lap
      82  slower than 107% of fastest
-     63  outlier (> 3 sigma)
+     66  outlier (> 3 sigma)
 
-Fitted model:  lap = base + driver + compound offset + deg x tyre_age + k x lap
-  residual std 0.329 s  (how far a clean lap typically is from the model)
+Fitted model:  lap = base + driver + compound offset + deg x W(fuel) + curvature x age^2
+                    + dirty air + k x lap
+  residual std 0.324 s  (how far a clean lap typically is from the model)
 
-  compound source    offset vs new Soft  deg s/lap  clean laps  drivers  longest stint
-  Soft     fitted                +0.000      0.099         400       20          26 laps
-  Medium   fitted                +0.190      0.081         372       19          32 laps
-  Hard     fitted                +0.238      0.083         289       13          37 laps
+  compound source    offset     deg     curv  warm-up  clean laps  longest stint
+                          s   s/lap  s/lap^2        s
+  Soft     fitted    +0.000   0.064  0.00152     0.15         397        26 laps
+  Medium   fitted    +0.125   0.073  0.00000     0.00         371        32 laps
+  Hard     fitted    +0.137   0.071  0.00012     0.94         290        37 laps
+  (offsets vs a new Soft; warm-up = extra out-lap time on a cold set)
 
-  race progress k        -0.061 s/lap (fitted; fuel burn + track grip; 4.0 s from lap 1 to the end)
-  pit-stop loss          22.34 s (measured; median of 42 green-flag stops, range 20.0-30.8 s)
-  start penalty (lap 1)  3.52 s (measured)
-  reference car          VER: base lap 76.411 s (empty tank, new Soft)
-  car+driver pace        NOR -0.03, VER +0.00, HAM +0.13, RUS +0.16, LEC +0.28, PIA +0.28  (s/lap)
+  fuel effect on wear    phi = 0.2: a full tank wears tyres 20% faster (profiled over 11 values)
+  race progress k        -0.058 s/lap (fitted; fuel burn + track grip; 3.8 s from lap 1 to the end)
+  dirty air              +0.311 s/lap when within 1.5 s of another car (285 laps)
+  pit-stop loss          22.46 s (measured; 42 green-flag stops, range 20.9-30.7 s)
+  lap 1                  start penalty 3.17 s (measured) + 0.39 s per grid slot further back (measured)
+  reference car          VER: base lap 76.588 s (empty tank, new Soft)
+  free-air pace          NOR -0.17, HAM -0.03, VER +0.00, RUS +0.16, LEC +0.17, PIA +0.21  (s/lap)
+
+The field: 20 cars from the real grid, real order and gaps after lap 1.
+  overtaking             a car must build up 1.75 s of pace advantage to pass (calibrated: replaying the race with everyone's real strategy, mean error 5.5 s)
+
+Tyre sets available to VER's car: S new, S(3 laps), M new, M new, H new, H new
+  (= every set used in the real race at its real age, plus new sets up to the prior counts in RealRaceSettings.new_sets)
 
 Priors (assumed, not measured): start fuel 100 kg, cliff rate 0.05 s/lap^2 beyond the longest real stint.
 
 ======================================================================================
 Genetic algorithm: pop 80, <= 200 generations, tournament 3, elitism 2, seed 42
 ======================================================================================
-Rules: stints 5-61 laps, <= 3 stops, >= 2 compounds from Soft, Medium, Hard
+Race: real field + reactive pit rules. Rules: stints 5-61 laps, <= 3 stops, >= 2 compounds from Soft, Medium, Hard, limited tyre sets
 
+  gen         best         mean  unique  best strategy
+    0  1:28:24.526  1:29:55.908      80  S15* -> S21 -> H30  (2 stops, pit lap 15, 36)
+    1  1:28:21.228  1:28:50.661      80  H16 -> H27 -> M23  (2 stops, pit lap 16, 43)  [cover 1L/1s, undercut 6L after 4]
+    3  1:28:19.919  1:28:33.177      79  S16 -> M19 -> M31  (2 stops, pit lap 16, 35)  [cover 5L/1.5s, undercut 3L after 2]
+    5  1:28:19.801  1:28:35.618      79  S16 -> M27 -> M23  (2 stops, pit lap 16, 43)  [cover 5L/1s, undercut 0L after 1]
+    8  1:28:17.341  1:28:35.478      80  S16 -> M26 -> M24  (2 stops, pit lap 16, 42)  [cover 3L/0.5s, undercut 6L after 1]
+   10  1:28:17.341  1:28:29.251      76  S16 -> M26 -> M24  (2 stops, pit lap 16, 42)  [cover 3L/0.5s, undercut 6L after 1]
+   12  1:28:15.914  1:28:33.692      76  S17 -> M25 -> M24  (2 stops, pit lap 17, 42)  [cover 3L/0.5s, undercut 6L after 1]
+   14  1:28:15.779  1:28:29.201      80  S18 -> M24 -> M24  (2 stops, pit lap 18, 42)  [cover 0L/1s, undercut 6L after 1]
+   20  1:28:15.779  1:28:36.456      75  S18 -> M24 -> M24  (2 stops, pit lap 18, 42)  [cover 0L/1s, undercut 6L after 1]
+   30  1:28:15.779  1:28:34.202      77  S18 -> M24 -> M24  (2 stops, pit lap 18, 42)  [cover 0L/1s, undercut 6L after 1]
+   40  1:28:15.779  1:28:30.891      71  S18 -> M24 -> M24  (2 stops, pit lap 18, 42)  [cover 0L/1s, undercut 6L after 1]
+   50  1:28:15.779  1:28:30.918      72  S18 -> M24 -> M24  (2 stops, pit lap 18, 42)  [cover 0L/1s, undercut 6L after 1]
+-- stopping: no improvement for 40 generations --
 
-Finished after 59 generations (plateau), 3248 race simulations, 0.18 s.
+Finished after 54 generations (plateau), 3314 race simulations, 5.93 s.
 
 Best race time (s) per generation
-   5296.26 |*****                                                       
-   5296.20 |                                                            
-   5296.14 |                                                            
-   5296.08 |                                                            
-   5296.02 |     *                                                      
-   5295.96 |                                                            
-   5295.90 |                                                            
-   5295.84 |                                                            
-   5295.79 |      ***                                                   
-   5295.73 |                                                            
-   5295.67 |         *****                                              
-   5295.61 |              **********************************************
-           +------------------------------------------------------------
-            gen 0                                               gen 59
+   5304.53 |*                                                      
+   5303.73 |                                                       
+   5302.94 |                                                       
+   5302.14 |                                                       
+   5301.34 | **                                                    
+   5300.55 |                                                       
+   5299.75 |   *****                                               
+   5298.96 |                                                       
+   5298.16 |                                                       
+   5297.37 |        ****                                           
+   5296.57 |                                                       
+   5295.78 |            *******************************************
+           +-------------------------------------------------------
+            gen 0                                          gen 54
 
 ======================================================================================
 Best evolved strategy
 ======================================================================================
-S20 -> M23 -> M23  (2 stops, pit lap 20, 43)
-Simulated race time: 1:28:15.608 (5295.608 s)
+Plan:       S18 -> M24 -> M24  (2 stops, pit lap 18, 42)
+Pit rules:  undercut after 1 laps stuck if our stop is <= 6 laps away
+Race time:  1:28:15.779 (5295.779 s), finishes P1, 1.8 s lost in traffic
 
-  stint  tyre    laps      laps   avg lap     first      last
-      1  Soft      20    1-20      80.997    83.980    81.183
-      2  Medium    23   21-43      79.640    79.423    79.856
-      3  Medium    23   44-66      78.229    78.012    78.445
-  (lap times exclude the 22.3 s pit loss; lap 1 includes the start)
+  stint  tyre      set  laps      laps   avg lap     first      last   traffic
+      1  Soft      new    18    1-18      80.978    83.572    81.415     1.77s
+      2  Medium    new    24   19-42      79.762    79.485    80.020     0.00s
+      3  Medium    new    24   43-66      78.315    78.099    78.513     0.00s
+  (lap times include traffic, exclude the 22.5 s pit loss; lap 1 is the real lap-1 order)
+
+Brute force over every legal plan with <= 2 stops (no pit rules) ...
+  33414 plans in 51.5 s. Best: S18 -> M24 -> M24  (2 stops, pit lap 18, 42)  1:28:15.779  -> GA +0.000 s
 
 ======================================================================================
 The real race: top 5 (2024 Spanish Grand Prix)
 ======================================================================================
-  pos driver                team              stops  strategy (* = used set)        race time      gap
-  P1  Max Verstappen        Red Bull Racing       2  S17* -> M27 -> S22           1:28:20.227         
-  P2  Lando Norris          McLaren               2  S23 -> M24 -> S19*           1:28:22.446   +2.219
-  P3  Lewis Hamilton        Mercedes              2  S16* -> M27 -> S23*          1:28:38.017  +17.790
-  P4  George Russell        Mercedes              2  S15* -> M21 -> H30           1:28:42.547  +22.320
-  P5  Charles Leclerc       Ferrari               2  S24 -> M23 -> S19*           1:28:42.936  +22.709
+  pos driver               grid stops  strategy (* = used set)        race time      gap
+  P1  Max Verstappen         P2     2  S17* -> M27 -> S22           1:28:20.227         
+  P2  Lando Norris           P1     2  S23 -> M24 -> S19*           1:28:22.446   +2.219
+  P3  Lewis Hamilton         P3     2  S16* -> M27 -> S23*          1:28:38.017  +17.790
+  P4  George Russell         P4     2  S15* -> M21 -> H30           1:28:42.547  +22.320
+  P5  Charles Leclerc        P5     2  S24 -> M23 -> S19*           1:28:42.936  +22.709
 
 ======================================================================================
-Strategy face-off: every strategy driven by the SAME car (VER), clean air
+Strategy face-off: every strategy driven by VER's car, in the simulated race against the real field
 ======================================================================================
-  strategy                                simulated time     vs GA
-  GA best                                    1:28:15.608        --
-  NOR's  S23 -> M24 -> S19*                  1:28:16.052     +0.44
-  LEC's  S24 -> M23 -> S19*                  1:28:16.284     +0.68
-  VER's  S17* -> M27 -> S22                  1:28:17.034     +1.43
-  HAM's  S16* -> M27 -> S23*                 1:28:17.630     +2.02
-  RUS's  S15* -> M21 -> H30                  1:28:21.612     +6.00
+  strategy                                simulated time  finish     vs GA
+  GA best                                    1:28:15.779      P1        --
+  RUS's  S15* -> M21 -> H30                  1:28:24.526      P2     +8.75
+  VER's  S17* -> M27 -> S22                  1:28:26.144      P2    +10.37
+  NOR's  S23 -> M24 -> S19*                  1:28:27.129      P2    +11.35
+  LEC's  S24 -> M23 -> S19*                  1:28:29.483      P2    +13.70
+  HAM's  S16* -> M27 -> S23*                 1:28:29.522      P2    +13.74
 
 ======================================================================================
-Model check: each driver's real strategy simulated with THEIR car pace vs reality
+Model check: the whole race replayed with everyone's REAL strategy
 ======================================================================================
-  driver     real time   simulated  difference   (real is slower: traffic, tyre saving, lap 1 position fights)
-  VER      1:28:20.227 1:28:17.034      +3.19s  (+0.06%)
-  NOR      1:28:22.446 1:28:14.296      +8.15s  (+0.15%)
-  HAM      1:28:38.017 1:28:25.929     +12.09s  (+0.23%)
-  RUS      1:28:42.547 1:28:32.400     +10.15s  (+0.19%)
-  LEC      1:28:42.936 1:28:34.842      +8.09s  (+0.15%)
+  driver    real   sim     real time     simulated     error
+  NOR         P2    P1   1:28:22.446   1:28:22.951    +0.50s
+  VER         P1    P2   1:28:20.227   1:28:26.144    +5.92s
+  RUS         P4    P3   1:28:42.547   1:28:33.803    -8.74s
+  HAM         P3    P4   1:28:38.017   1:28:34.653    -3.36s
+  LEC         P5    P5   1:28:42.936   1:28:38.331    -4.61s
+  SAI         P6    P6   1:28:51.255   1:28:43.649    -7.61s
+  PIA         P7    P7   1:28:53.987   1:28:49.457    -4.53s
+  GAS         P9    P8   1:29:22.252   1:29:16.623    -5.63s
+  mean absolute error over all lead-lap finishers: 5.5 s
 
 ======================================================================================
 Summary: how the evolved strategy differs from the real ones
 ======================================================================================
+* CAUTION: replaying the real race, the model puts VER's own strategy +5.9 s off the real result (mostly time lost in simulated traffic). Differences of that size between strategies below are within the model's error.
 * Stops: the GA chose a 2-stop race; the real top 5 ran 2-stop x5 (5 of 5 matched the GA).
 * Compounds: the GA ran S-M-M; real sequences were S-M-S x4, S-M-H x1 (starts: S x5).
-* Timing: the GA first pits on lap 20 (stops on laps 20, 43); the real top 5 first pitted on laps 17, 23, 16, 15, 24.
-* Time: in the same car and clean air, the GA plan beats the best real plan (NOR: S23 -> M24 -> S19*) by 0.44 s over 66 laps.
-* Why (Soft vs Medium): a new Soft is 0.19 s/lap quicker, but loses 0.099 vs 0.081 s per lap of age, so after about 10 laps the Medium is faster at the same age.
-* Why (Soft vs Hard): a new Soft is 0.24 s/lap quicker, but loses 0.099 vs 0.083 s per lap of age, so after about 14 laps the Hard is faster at the same age.
-* Why (Medium vs Hard): in this race's data the Medium is 0.05 s/lap quicker when new AND wears no faster (0.081 vs 0.083 s/lap), so the Hard is only useful for stints longer than anyone ran on the Medium (32 laps), where the model's cliff penalty starts.
-* Each extra stop costs 22.3 s, which is what limits the GA to 2 stop(s).
-* Caveat: the model has no traffic, safety cars or tyre management, and teams also value track position. So read the GA's advantage as an upper bound for this tyre model, not as proof that the teams got it wrong.
+* Timing: the GA first pits on lap 18 (stops on laps 18, 42); the real top 5 first pitted on laps 17, 23, 16, 15, 24.
+* Time: in VER's car, the GA plan beats the best real plan (RUS: S15* -> M21 -> H30) by 8.75 s. It finishes P1; the best real plan finishes P2.
+* Traffic: the GA car loses 1.8 s behind other cars. Pit timing that drops the car into clear air is part of what the GA optimises.
+* Pit rules: 'undercut after 1 laps stuck if our stop is <= 6 laps away'. They never fired in this race: the plan was already timed well against the real field.
+* Why (Soft vs Medium): a new Soft is 0.13 s/lap quicker, but from about 13 laps old the Medium is faster at the same age.
+* Why (Soft vs Hard): a new Soft is 0.14 s/lap quicker, but from about 13 laps old the Hard is faster at the same age.
+* Why (Medium vs Hard): in this race's data the Medium is 0.01 s/lap quicker when new and stays quicker as both age, so the Hard is mainly useful to satisfy the two-compound rule or for very long stints.
+* Each extra stop costs 22.5 s (+ warm-up on a cold Hard).
+* Caveat: no safety cars, no tyre management and no driver errors are simulated, and overtaking follows one simple rule. Read the GA's advantage as what this model predicts, not as proof that the teams got it wrong.
 
 Saved plot to output\real_race\2024_spanish_grand_prix\strategy_comparison.png

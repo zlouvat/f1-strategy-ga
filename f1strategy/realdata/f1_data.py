@@ -39,6 +39,8 @@ The normalised lap table (``RaceData.laps``), one row per driver per lap:
                  "2" yellow, "4" safety car, "5" red flag, "6"/"7" VSC
     PitIn        True if the car entered the pit lane at the end of this lap
     PitOut       True if the lap started in the pit lane (out-lap)
+    LapEndS      when the car crossed the line at the end of the lap, in seconds
+                 on a clock shared by all cars (used to find laps in dirty air)
 
 Other FastF1 quirks handled here:
 * Lap 1 often has no ``LapTime``; we use ``Time - LapStartTime`` instead.
@@ -47,6 +49,7 @@ Other FastF1 quirks handled here:
   ``TyreAge`` matches the simulator's convention (0 on a new set).
 * ``results["Time"]`` is the total race time for the winner but the gap to
   the winner for everybody else; ``_race_times_from_results`` converts it.
+  Lapped drivers also get a time, but for fewer laps, so it is discarded.
 """
 
 from __future__ import annotations
@@ -78,7 +81,7 @@ TRACK_STATUS_NAMES = {"1": "green", "2": "yellow", "4": "safety car",
 NEUTRALISED_CODES = {"4", "5", "6", "7"}
 
 LAP_COLUMNS = ["Driver", "LapNumber", "LapTimeS", "Compound", "Stint",
-               "TyreAge", "TrackStatus", "PitIn", "PitOut"]
+               "TyreAge", "TrackStatus", "PitIn", "PitOut", "LapEndS"]
 
 
 class DataLoadError(RuntimeError):
@@ -127,6 +130,7 @@ class DriverRace:
     laps_completed: int
     race_time: float | None     # total race time in seconds (None if not on the lead lap)
     stints: list[RealStint] = field(default_factory=list)
+    grid: int | None = None     # starting grid slot (None = unknown / pit-lane start)
 
     @property
     def pit_stops(self) -> int:
@@ -135,18 +139,25 @@ class DriverRace:
     def strategy_text(self) -> str:
         return " -> ".join(str(s) for s in self.stints) or "?"
 
-    def as_strategy(self, total_laps: int) -> Strategy | None:
-        """Convert to our genotype (list of ``Stint``) so it can be simulated.
+    def as_strategy(self, total_laps: int, extend: bool = False) -> Strategy | None:
+        """Convert to our genotype (list of ``Stint``, with real set ages).
 
-        Returns None if the driver did not complete the full distance or used
-        a compound the simulator does not model (wet tyres / unknown).
+        Returns None if the driver used a compound the simulator does not
+        model (wet tyres / unknown) or, unless ``extend`` is set, did not
+        complete the full distance. With ``extend`` a lapped driver's last
+        stint is stretched to the full distance, so they can still be part of
+        the simulated field as traffic.
         """
-        if self.laps_completed != total_laps:
+        if not self.stints or any(s.compound not in DRY_COMPOUNDS for s in self.stints):
             return None
-        if any(s.compound not in DRY_COMPOUNDS for s in self.stints):
-            return None
-        strategy = [Stint(DRY_COMPOUNDS[s.compound], s.laps) for s in self.stints]
-        return strategy if sum(s.laps for s in strategy) == total_laps else None
+        strategy = [Stint(DRY_COMPOUNDS[s.compound], s.laps, s.tyre_age_at_start) for s in self.stints]
+        missing = total_laps - sum(s.laps for s in strategy)
+        if missing == 0:
+            return strategy
+        if extend and 0 < missing <= 5:
+            last = strategy[-1]
+            return strategy[:-1] + [Stint(last.compound, last.laps + missing, last.age)]
+        return None
 
 
 @dataclass
@@ -237,6 +248,7 @@ def _tidy_lap_table(df: pd.DataFrame) -> pd.DataFrame:
     df["TrackStatus"] = df["TrackStatus"].fillna("").astype(str)
     df["PitIn"] = df["PitIn"].fillna(False).astype(bool)
     df["PitOut"] = df["PitOut"].fillna(False).astype(bool)
+    df["LapEndS"] = pd.to_numeric(df["LapEndS"], errors="coerce").astype(float)
     return df.reset_index(drop=True)
 
 
@@ -358,6 +370,7 @@ def _load_fastf1(settings: RealRaceSettings) -> RaceData:
         "TrackStatus": raw["TrackStatus"],
         "PitIn": raw["PitInTime"].notna(),
         "PitOut": raw["PitOutTime"].notna(),
+        "LapEndS": raw["Time"].dt.total_seconds(),   # session time at the line
     })
     laps = _tidy_lap_table(laps)
 
@@ -370,7 +383,9 @@ def _load_fastf1(settings: RealRaceSettings) -> RaceData:
     for _, row in results.iterrows():
         abbr = str(row["Abbreviation"])
         pos = row.get("Position")
+        grid = row.get("GridPosition")
         drivers.append(DriverRace(
+            grid=int(grid) if pd.notna(grid) and int(grid) > 0 else None,   # 0 = pit-lane start
             abbreviation=abbr,
             full_name=str(row.get("FullName", abbr)),
             team=str(row.get("TeamName", "")),
@@ -390,6 +405,11 @@ def _load_fastf1(settings: RealRaceSettings) -> RaceData:
 
     winner = drivers[0].abbreviation if drivers else None
     total_laps = int(laps.loc[laps["Driver"] == winner, "LapNumber"].max()) if winner else int(laps["LapNumber"].max())
+    # Quirk: lapped drivers still get a "Time" in the results, but it covers
+    # fewer laps, so it is not comparable with a full-distance race time.
+    for d in drivers:
+        if d.laps_completed < total_laps:
+            d.race_time = None
     return RaceData(
         year=settings.year,
         event_name=str(session.event["EventName"]),
@@ -533,6 +553,16 @@ def _load_openf1(settings: RealRaceSettings) -> RaceData:
     def abbr(number: int) -> str:
         return str(drivers_info.get(number, {}).get("name_acronym", number))
 
+    # The starting grid is stored under the *qualifying* session of the meeting.
+    grid: dict[int, int] = {}
+    quali = _openf1_get("sessions", {"meeting_key": meeting["meeting_key"],
+                                     "session_name": "Sprint Qualifying" if session_name == "Sprint"
+                                     else "Qualifying"}, cache_dir)
+    if quali:
+        for g in _openf1_get("starting_grid", {"session_key": quali[0]["session_key"]}, cache_dir):
+            if g.get("position"):
+                grid[g["driver_number"]] = int(g["position"])
+
     results.sort(key=lambda r: (r.get("position") is None, r.get("position") or 99))
     winner = results[0] if results else None
     total_laps = int(winner["number_of_laps"]) if winner else int(raw_laps["lap_number"].max())
@@ -567,6 +597,10 @@ def _load_openf1(settings: RealRaceSettings) -> RaceData:
         "TrackStatus": merged["lap_number"].map(status_by_lap).fillna("1"),
         "PitIn": merged["PitIn"],
         "PitOut": merged["is_pit_out_lap"].astype("boolean").fillna(False),
+        # lap start (UTC) + lap duration = when the car crossed the line
+        "LapEndS": ((pd.to_datetime(merged["date_start"], utc=True, errors="coerce")
+                     - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds()
+                    + merged["lap_duration"]),
     })
     laps = _tidy_lap_table(laps)
     stints = stints_from_laps(laps)
@@ -593,6 +627,7 @@ def _load_openf1(settings: RealRaceSettings) -> RaceData:
             laps_completed=n_laps,
             race_time=float(duration) if isinstance(duration, (int, float)) and n_laps == total_laps else None,
             stints=stints.get(abbr(num), []),
+            grid=grid.get(num),
         ))
 
     return RaceData(

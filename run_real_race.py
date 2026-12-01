@@ -45,11 +45,15 @@ Main design choices
 -------------------
 * The GA never sees the data. It only calls ``fitness(strategy) -> seconds``.
   The data only reaches the simulator through calibrated parameters.
-* The simulated car is the reference driver's car (default: the winner),
-  racing alone in clean air. Every real strategy is re-simulated in the *same*
-  car, so "GA vs real" compares strategies, not drivers, traffic or luck.
-* The real race times are shown too, plus a model check: each driver's
-  real strategy simulated with *their* car pace, compared with their real time.
+* The simulated car is the reference driver's car (default: the winner). It
+  races the real field: every other finisher with their fitted pace, real
+  strategy, real tyre sets and real lap-1 position (realdata/field.py).
+* It may only use the tyre sets that driver had (used sets at their real age).
+* The GA evolves a plan plus reactive pit rules (cover an undercut, undercut
+  when stuck); --no-reactive evolves the plan alone, --no-traffic races alone.
+* Every real top-5 strategy is re-run in the *same* car and field, so "GA vs
+  real" compares strategies, not drivers. A model check replays the whole race
+  with everybody's real strategy and compares it with the real result.
 """
 
 from __future__ import annotations
@@ -64,8 +68,9 @@ from f1strategy.core.genetic_algorithm import GeneticAlgorithm
 from f1strategy.core.search import exhaustive_search
 from f1strategy.core.strategy import describe
 from f1strategy.paths import display_path, real_race_output_dir
-from f1strategy.realdata.calibration import CalibrationError, calibrate
+from f1strategy.realdata.calibration import CalibrationError, calibrate, tyre_inventory
 from f1strategy.realdata.f1_data import DataLoadError, load_race
+from f1strategy.realdata.field import calibrate_field
 from f1strategy.reporting.formatting import Tee, fmt_time
 from f1strategy.reporting.real_race_report import (
     compare_with_real,
@@ -73,6 +78,7 @@ from f1strategy.reporting.real_race_report import (
     print_comparison,
     print_ga_result,
     print_race_summary,
+    race_in_field,
     rule,
     save_plot,
     summarise_differences,
@@ -97,6 +103,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--start-fuel", type=float, default=s.start_fuel_kg, help="start fuel in kg (prior)")
     p.add_argument("--cliff-rate", type=float, default=s.cliff_rate, help="s/lap^2 beyond the longest real stint")
     p.add_argument("--all-compounds", action="store_true", help="let the GA use compounds nobody raced on (priors)")
+    p.add_argument("--no-traffic", action="store_true", help="race alone in clean air (no real field)")
+    p.add_argument("--no-reactive", action="store_true", help="evolve the pit plan only, no reactive pit rules")
+    p.add_argument("--sets", default=None,
+                   help='tyre sets available, e.g. "S3 S0 M0 M0 H0" (compound + age); default: from the data')
+    p.add_argument("--unlimited-sets", action="store_true", help="ignore tyre allocation (any number of new sets)")
     p.add_argument("--max-stops", type=int, default=3)
     p.add_argument("--min-stint", type=int, default=5)
     p.add_argument("--max-stint", type=int, default=None, help="default: race distance - min stint")
@@ -146,55 +157,82 @@ def settings_from_args(args: argparse.Namespace) -> RealRaceSettings:
         cliff_rate=args.cliff_rate,
         pit_loss_override=args.pit_loss,
         use_unfitted_compounds=args.all_compounds,
+        use_traffic=not args.no_traffic,
+        reactive=not args.no_reactive and not args.no_traffic,
+        tyre_sets_override=args.sets,
     )
 
 
 def run_pipeline(args: argparse.Namespace, settings: RealRaceSettings, data, out_dir: Path) -> int:
-    """Calibrate -> evolve -> compare -> plot, for an already loaded race."""
+    """Calibrate -> build the field -> evolve -> compare -> plot, for an already loaded race."""
     print_race_summary(data)
 
-    # 2. Calibration.
+    # 2. Calibration: tyre model, pit loss, lap 1 (realdata/calibration.py).
     reference = settings.reference_driver or data.winner.abbreviation
     try:
-        data.driver(reference)
+        ref_driver = data.driver(reference)
         cal = calibrate(data, settings, reference)
     except (KeyError, CalibrationError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    max_stint = args.max_stint or data.total_laps - args.min_stint
-    race_cfg = cal.to_race_config(
-        data.total_laps, settings,
-        event_label=f"{data.year} {data.event_name}",
-        min_stint=args.min_stint, max_stint=max_stint, max_pit_stops=args.max_stops,
-    )
-    print_calibration(cal, race_cfg, data)
+    limits = dict(min_stint=args.min_stint, max_stint=args.max_stint or data.total_laps - args.min_stint,
+                  max_pit_stops=args.max_stops)
+    label = f"{data.year} {data.event_name}"
+    base_cfg = cal.to_race_config(data.total_laps, settings, event_label=label, **limits)
 
-    # 3. Genetic algorithm (knows nothing about the data, only the fitness function).
+    # 3. The real field and how hard it is to overtake (realdata/field.py).
+    field = None
+    if settings.use_traffic:
+        try:
+            field = calibrate_field(data, cal, base_cfg, settings, reference)
+        except ValueError as exc:
+            print(f"note: racing in clean air, the field could not be built ({exc})")
+
+    # 4. Tyre sets the reference driver had, then the final race configuration.
+    sets = None if args.unlimited_sets else tyre_inventory(ref_driver, settings)
+    race_cfg = cal.to_race_config(data.total_laps, settings, event_label=label, **limits,
+                                  traffic=field.traffic if field else None, tyre_sets=sets,
+                                  reactive=settings.reactive)
+    try:
+        race_cfg.validate()
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print_calibration(cal, race_cfg, data, field)
+
+    # 5. Genetic algorithm (knows nothing about the data, only the fitness function).
     ga_cfg = GAConfig(population_size=args.pop, generations=args.gens, patience=args.patience,
                       seed=None if args.seed == -1 else args.seed)
     rule(f"Genetic algorithm: pop {ga_cfg.population_size}, <= {ga_cfg.generations} generations, "
          f"tournament {ga_cfg.tournament_size}, elitism {ga_cfg.elitism}, seed {ga_cfg.seed}")
-    print(f"Rules: stints {race_cfg.min_stint}-{race_cfg.max_stint} laps, <= {race_cfg.max_pit_stops} stops, "
-          f">= 2 compounds from {', '.join(str(c) for c in race_cfg.compounds)}\n")
+    mode = ("real field + reactive pit rules" if race_cfg.reactive else
+            "real field" if race_cfg.traffic.enabled else "clean air")
+    print(f"Race: {mode}. Rules: stints {race_cfg.min_stint}-{race_cfg.max_stint} laps, "
+          f"<= {race_cfg.max_pit_stops} stops, >= 2 compounds from "
+          f"{', '.join(str(c) for c in race_cfg.compounds)}"
+          f"{', limited tyre sets' if race_cfg.tyre_sets else ''}\n")
     t0 = time.perf_counter()
     result = GeneticAlgorithm(race_cfg, ga_cfg).run(verbose=not args.quiet, format_time=fmt_time)
-    print_ga_result(result, race_cfg, time.perf_counter() - t0)
+    elapsed = time.perf_counter() - t0
+    ours = race_in_field(result.best_strategy, race_cfg, result.best_policy)
+    print_ga_result(result, ours, race_cfg, elapsed)
 
     if args.exhaustive:
         t1 = time.perf_counter()
+        print("\nBrute force over every legal plan with <= 2 stops (no pit rules) ...")
         bf, bf_time, n = exhaustive_search(race_cfg, max_stops=2)
-        print(f"\nBrute force over {n} legal strategies with <= 2 stops ({time.perf_counter() - t1:.1f} s): "
-              f"{describe(bf)}  {fmt_time(bf_time)}  -> GA {result.best_time - bf_time:+.3f} s")
+        print(f"  {n} plans in {time.perf_counter() - t1:.1f} s. Best: {describe(bf)}  {fmt_time(bf_time)}"
+              f"  -> GA {result.best_time - bf_time:+.3f} s")
 
-    # 4. Comparison with the real race.
-    rows = compare_with_real(data, cal, race_cfg, settings.top_n)
-    print_comparison(rows, result.best_time, cal, data)
+    # 6. Comparison with the real race.
+    rows = compare_with_real(data, race_cfg, settings.top_n)
+    print_comparison(rows, ours, cal, data, field)
     rule("Summary: how the evolved strategy differs from the real ones")
-    for line in summarise_differences(result.best_strategy, result.best_time, rows, cal, race_cfg):
+    for line in summarise_differences(result.best_strategy, ours, rows, cal, race_cfg, result.best_policy, field):
         print(f"* {line}")
 
     if not args.no_plot:
-        save_plot(result, cal, race_cfg, rows, data, out_dir / "strategy_comparison.png", show=args.show)
+        save_plot(result, ours, cal, race_cfg, rows, data, out_dir / "strategy_comparison.png", show=args.show)
     return 0
 
 

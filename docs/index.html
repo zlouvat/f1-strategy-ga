@@ -168,7 +168,7 @@ h3 { font-size: 20px; margin: 0 0 10px; font-weight: 700; text-transform: upperc
 .cmp dl { margin: 8px 0 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; font-size: 13px; }
 .cmp dt { color: var(--text-2); } .cmp dd { margin: 0; font-family: var(--mono); text-align: right; }
 .cmp.prior { opacity: .55; }
-.kv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 12px; }
+.kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .kv div { background: var(--panel-2); border-radius: 8px; padding: 10px 12px; }
 .kv b { display: block; font-family: var(--mono); font-size: 18px; font-weight: 600; }
 .kv span { color: var(--text-2); font-size: 12px; }
@@ -265,9 +265,10 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
     <div class="eyebrow">Genetic algorithm · real race data · Python</div>
     <h1>Evolving <em>race strategy</em><br>on the pit wall</h1>
     <p class="lede">
-      A genetic algorithm searches for the fastest tyre and pit-stop plan for a real Grand Prix.
-      Its race simulator is calibrated on the real lap times of every car in that race. The
-      evolved plan is then raced against the strategies the top five actually ran.
+      A genetic algorithm evolves the tyre and pit-stop plan for a real Grand Prix, along with
+      rules for reacting to rivals. It races the real field: every car has its pace, its strategy
+      and its tyre sets calibrated from that race's lap times. The evolved plan is then compared
+      with the strategies the top five actually ran.
     </p>
     <div class="hero-actions">
       <a class="btn" href="#results">See the results</a>
@@ -275,10 +276,10 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
     </div>
 
     <div class="tiles">
-      <div class="tile"><div class="num">1,061</div><div class="lbl">clean real laps used to fit the tyre model (2024 Spanish GP)</div></div>
-      <div class="tile"><div class="num">0.33 s</div><div class="lbl">typical gap between a clean real lap and the model's prediction</div></div>
-      <div class="tile"><div class="num">= optimum</div><div class="lbl">GA matches a brute-force search of every plan with up to 2 stops</div></div>
-      <div class="tile"><div class="num">0.2 s</div><div class="lbl">for the GA to evolve a full-race strategy</div></div>
+      <div class="tile"><div class="num">20 cars</div><div class="lbl">the real field: fitted pace, real strategies, real tyre sets, real lap-1 order</div></div>
+      <div class="tile"><div class="num">0.31 s</div><div class="lbl">per lap lost in dirty air at Barcelona, measured from 285 laps</div></div>
+      <div class="tile"><div class="num">= optimum</div><div class="lbl">GA matches a brute-force search of all 33,414 legal plans with up to 2 stops</div></div>
+      <div class="tile"><div class="num">4.3 s</div><div class="lbl">mean error replaying the real Monza race, top 5 in the right order</div></div>
     </div>
   </div>
 </div>
@@ -288,8 +289,9 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
   <div class="wrap">
     <div class="section-head"><span class="tag">RESULTS</span><h2>GA vs the real race</h2></div>
     <p class="section-sub">
-      Every strategy below runs in <b>the same car</b> (the race winner's fitted pace) in clean air,
-      so the comparison is between strategies, not cars, traffic or luck. Hover over a stint for details.
+      Every strategy below is driven by <b>the same car</b> (the race winner's) in the same simulated
+      race against the real field, so the comparison is between strategies, not cars or luck.
+      Hover over a stint for details.
     </p>
 
     <div class="race-tabs" role="tablist" aria-label="Choose a race" id="raceTabs"></div>
@@ -301,7 +303,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
         <div class="legend">
           <span><i class="S"></i>Soft</span><span><i class="M"></i>Medium</span><span><i class="H"></i>Hard</span>
           <span><i class="used"></i>used set (from qualifying)</span>
-          <span>right column: simulated time vs GA, same car</span>
+          <span>right column: simulated finish and time vs GA, same car</span>
         </div>
       </div>
 
@@ -309,13 +311,13 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
         <div class="panel-title"><h3>Timing tower</h3><div class="meta">real result · model</div></div>
         <div class="scroll-x">
           <table class="tower" id="tower">
-            <thead><tr><th>Pos</th><th>Driver</th><th class="num">Real time</th><th class="num">Gap</th><th class="num" title="Real time minus the model's time for the driver's own strategy and car">Model err.</th></tr></thead>
+            <thead><tr><th>Pos</th><th>Driver</th><th class="num">Real time</th><th class="num">Gap</th><th class="num" title="Simulated minus real race time when the whole race is replayed with everyone's real strategy">Replay err.</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
         <p style="color:var(--muted);font-size:13px;margin:12px 0 0">
-          Model err. = real race time − simulated time for that driver's own strategy and car.
-          Positive means the real race was slower (traffic, tyre saving, lap-1 fights).
+          Replay err. = simulated − real race time when the whole race is replayed with
+          everyone's real strategy: the model check.
         </p>
       </div>
     </div>
@@ -359,54 +361,57 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
       <div class="sector">
         <div class="s-num">SECTOR 2</div><div class="s-bar"></div>
         <h3>Calibrate</h3>
-        <p>Drop the laps that tell nothing about tyres (lap 1, pit laps, SC/VSC, outliers), then fit one
-           least-squares model to all the clean laps. Pit loss is measured from the real stops.</p>
+        <p>One least-squares fit to every clean lap gives each car's free-air pace, a curved tyre-wear
+           model that wears faster on a full tank, the cost of dirty air, pit loss, warm-up and lap 1.</p>
         <code>realdata/calibration.py</code>
       </div>
       <div class="sector">
         <div class="s-num">SECTOR 3</div><div class="s-bar"></div>
-        <h3>Evolve</h3>
-        <p>A population of 80 strategies evolves by tournament selection, lap-cut crossover, four mutation
-           operators and elitism. A lap-by-lap simulator scores each strategy.</p>
-        <code>core/genetic_algorithm.py</code>
+        <h3>Build the field</h3>
+        <p>Every rival gets its real strategy and tyre sets, and the race starts from the real order after lap 1.
+           Overtaking difficulty is tuned until a replay of the race matches reality.</p>
+        <code>realdata/field.py</code>
       </div>
       <div class="sector">
         <div class="s-num">FINISH</div><div class="s-bar"></div>
-        <h3>Compare</h3>
-        <p>The real top-5 strategies are re-simulated in the same car. A model check also replays each driver's
-           real race with their own pace and compares it with their real time.</p>
-        <code>reporting/real_race_report.py</code>
+        <h3>Evolve &amp; compare</h3>
+        <p>80 individuals (plan + pit rules) evolve in that field. The real top-5 strategies are then
+           re-run in the same car and field, and brute force checks the GA's plan.</p>
+        <code>core/genetic_algorithm.py</code>
       </div>
     </div>
 
     <div class="formula">
-      <span class="c"># the tyre model, fitted to every clean lap of the race</span><br>
-      lap_time = base + driver[d] + offset[compound] + deg[compound] × tyre_age + k × lap_number
+      <span class="c"># the lap-time model, fitted to every clean lap of the race (W = fuel-weighted tyre age)</span><br>
+      lap_time = base + driver[d] + offset[c] + deg[c] × W(φ) + curv[c] × age² + dirty_air × [following] + k × lap
     </div>
 
     <div class="ga-grid">
       <div class="ga-card">
         <h3>Genotype</h3>
-        <p>A strategy is an ordered list of stints, each a compound and a length. The pit laps follow from the lengths.</p>
-        <div class="genome" aria-label="Example strategy: Soft 20 laps, Medium 23, Medium 23">
-          <div class="S" style="--l:20">S20</div><div class="M" style="--l:23">M23</div><div class="M" style="--l:23">M23</div>
+        <p>A <b>plan</b>: an ordered list of stints, each a compound and a length. The pit laps follow from the lengths.</p>
+        <div class="genome" aria-label="Example strategy: Soft 18 laps, Medium 24, Medium 24">
+          <div class="S" style="--l:18">S18</div><div class="M" style="--l:24">M24</div><div class="M" style="--l:24">M24</div>
         </div>
-        <p>A <b>repair</b> step keeps every child legal: the stints sum to the race distance, each stint is
-           5 laps or longer, there are at most 3 stops, and the car uses at least 2 dry compounds.</p>
+        <p>Plus <b>pit rules</b>: small genes that can bring the next stop forward. <i>Cover</i>: if a rival
+           close behind pits, we pit next lap. <i>Undercut</i>: if stuck behind a car for N laps, we pit now.
+           A <b>repair</b> step keeps every plan legal: race distance, stint lengths, at most 3 stops,
+           2 compounds, and only the tyre sets the driver really had.</p>
       </div>
       <div class="ga-card">
         <h3>Operators</h3>
         <p><b>Lap-cut crossover:</b> cut both parents at the same lap and swap the tails, so the race
-           distance is always preserved.<br>
-           <b>Mutation:</b> change a compound, move a pit stop ±1–5 laps, add a stop or remove one.<br>
-           <b>Selection:</b> tournaments of 3, with the best 2 strategies kept unchanged each generation (elitism).</p>
+           distance is always preserved. The pit rules use uniform crossover.<br>
+           <b>Mutation:</b> change a compound, move a pit stop ±1–5 laps, add a stop or remove one, or
+           nudge one pit-rule gene.<br>
+           <b>Selection:</b> tournaments of 3, with the best 2 kept unchanged each generation (elitism).</p>
       </div>
       <div class="ga-card">
         <h3>Fitness</h3>
-        <p>Total race time from a lap-by-lap simulation: base pace, compound offset, linear wear, a
-           fuel-burn effect, a measured pit loss and a standing-start penalty. Beyond the longest real stint
-           on a compound, a quadratic "cliff" penalty applies, so the GA cannot exploit untested extrapolation.
-           The search stops when the best time has not improved for 40 generations.</p>
+        <p>The car's total race time in a lap-by-lap simulation of the whole field. Cars can be held up and
+           can pass after building up pressure, so undercuts and pitting into traffic emerge on their own.
+           The freshest tyre sets go to the longest stints, and used sets start worn. Beyond the longest real
+           stint, a "cliff" penalty stops the GA exploiting untested extrapolation.</p>
       </div>
     </div>
   </div>
@@ -430,6 +435,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
 <pre class="term"><span class="c"># options</span>
 <span class="p">$ </span>python run_real_race.py --driver NOR   <span class="c"># simulate a different car</span>
 <span class="p">$ </span>python run_real_race.py --exhaustive   <span class="c"># check the GA by brute force</span>
+<span class="p">$ </span>python run_real_race.py --no-reactive  <span class="c"># plan only, no pit rules</span>
+<span class="p">$ </span>python run_real_race.py --no-traffic   <span class="c"># race alone in clean air</span>
 <span class="p">$ </span>python run_real_race.py --help
 
 <span class="c"># the synthetic 10-car race with traffic</span>
@@ -466,53 +473,56 @@ const RACES = [
   {
     id: "esp", name: "2024 Spanish GP", circuit: "Barcelona · 66 laps", laps: 66, source: "FastF1",
     refDriver: "VER", plot: "assets/spanish_gp_2024.png",
-    ga: { plan: "S20 M23 M23", sim: 5295.608 },
+    ga: { plan: "S18 M24 M24", sim: 5295.779, pos: 1, rules: "undercut after 1 lap stuck if the stop is ≤ 6 laps away" },
     drivers: [
-      { pos: 1, code: "VER", name: "Max Verstappen", team: "Red Bull Racing", plan: "S17* M27 S22", real: 5300.227, sim: 5297.034, err: 3.19 },
-      { pos: 2, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "S23 M24 S19*", real: 5302.446, sim: 5296.052, err: 8.15 },
-      { pos: 3, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "S16* M27 S23*", real: 5318.017, sim: 5297.630, err: 12.09 },
-      { pos: 4, code: "RUS", name: "George Russell", team: "Mercedes", plan: "S15* M21 H30", real: 5322.547, sim: 5301.612, err: 10.15 },
-      { pos: 5, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "S24 M23 S19*", real: 5322.936, sim: 5296.284, err: 8.09 },
+      // sim / simPos: that strategy driven by VER's car in the simulated race; err: replay error (model check)
+      { pos: 1, code: "VER", name: "Max Verstappen", team: "Red Bull Racing", plan: "S17* M27 S22", real: 5300.227, sim: 5306.144, simPos: 2, err: 5.92 },
+      { pos: 2, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "S23 M24 S19*", real: 5302.446, sim: 5307.129, simPos: 2, err: 0.50 },
+      { pos: 3, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "S16* M27 S23*", real: 5318.017, sim: 5309.522, simPos: 2, err: -3.36 },
+      { pos: 4, code: "RUS", name: "George Russell", team: "Mercedes", plan: "S15* M21 H30", real: 5322.547, sim: 5304.526, simPos: 2, err: -8.74 },
+      { pos: 5, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "S24 M23 S19*", real: 5322.936, sim: 5309.483, simPos: 2, err: -4.61 },
     ],
     compounds: [
-      { c: "S", name: "Soft", offset: 0.000, deg: 0.099, laps: 400, longest: 26, src: "fitted" },
-      { c: "M", name: "Medium", offset: 0.190, deg: 0.081, laps: 372, longest: 32, src: "fitted" },
-      { c: "H", name: "Hard", offset: 0.238, deg: 0.083, laps: 289, longest: 37, src: "fitted" },
+      { c: "S", name: "Soft", offset: 0.000, deg: 0.064, curv: 0.00152, warm: 0.15, laps: 397, longest: 26, src: "fitted" },
+      { c: "M", name: "Medium", offset: 0.125, deg: 0.073, curv: 0.0, warm: 0.00, laps: 371, longest: 32, src: "fitted" },
+      { c: "H", name: "Hard", offset: 0.137, deg: 0.071, curv: 0.00012, warm: 0.94, laps: 290, longest: 37, src: "fitted" },
     ],
     refCompound: "Soft",
-    kv: [["22.34 s", "pit-stop loss (42 stops)"], ["−0.061 s", "per lap: fuel + track"], ["3.52 s", "lap-1 start penalty"], ["1061 / 1310", "clean laps used"]],
+    kv: [["22.46 s", "pit-stop loss (42 stops)"], ["+0.31 s", "per lap in dirty air"], ["1.75 s", "pressure needed to overtake"],
+         ["+20%", "tyre wear on a full tank"], ["3.17 s", "start + 0.39 s per grid slot"], ["5.5 s", "mean replay error"]],
     insights: [
-      "<b>Same stop count as the teams.</b> The GA chose a 2-stop race, like all of the top five.",
-      "<b>0.44 s quicker than the best real plan</b> (Norris's S23 → M24 → S19) when both run in the same car.",
-      "<b>Why not the Hard?</b> In this race's data the Hard is slower than the Medium when new and wears no better (0.083 vs 0.081 s/lap). Only Russell ran it, and his plan is the slowest in the face-off.",
-      "<b>Softs fade fast.</b> A new Soft is 0.19 s/lap quicker than a new Medium, but after about 10 laps the Medium is faster at the same age.",
-      "<b>Caveat:</b> no traffic, safety cars or tyre management in the model. Read the gap as an upper bound, not proof that the teams got it wrong.",
+      "<b>Same stop count as the teams.</b> The GA chose a 2-stop race, like all of the top five, and it is the brute-force optimum of all 33,414 legal plans.",
+      "<b>Saves the used Soft.</b> Verstappen had one used Soft (3 laps) plus new sets. The GA starts on the new Soft and never needs the used one.",
+      "<b>Why not the Hard?</b> In this race's data the Hard is no faster than the Medium as both age, and it costs 0.94 s extra on a cold out-lap. Only Russell ran it.",
+      "<b>Read with care:</b> the replay puts Verstappen's own race 5.9 s slow, mostly in simulated traffic, so much of the gap to his real plan is within the model's error.",
+      "<b>Pit rules evolved but never fired:</b> the plan already keeps the car in clear air (1.8 s lost in traffic all race).",
     ],
   },
   {
     id: "ita", name: "2024 Italian GP", circuit: "Monza · 53 laps", laps: 53, source: "OpenF1",
     refDriver: "LEC", plot: "assets/italian_gp_2024.png",
-    ga: { plan: "M22 H31", sim: 4477.697 },
+    ga: { plan: "M18 H35", sim: 4481.469, pos: 1, rules: "cover a rival ≤ 1 s behind; undercut after 2 laps stuck" },
     drivers: [
-      { pos: 1, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "M15 H38", real: 4480.727, sim: 4481.325, err: -0.60 },
-      { pos: 2, code: "PIA", name: "Oscar Piastri", team: "McLaren", plan: "M16 H22 H15", real: 4483.391, sim: 4489.982, err: 0.20 },
-      { pos: 3, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "M14 H18 H21", real: 4486.880, sim: 4489.400, err: 4.54 },
-      { pos: 4, code: "SAI", name: "Carlos Sainz", team: "Ferrari", plan: "M19 H34", real: 4496.348, sim: 4478.619, err: 3.18 },
-      { pos: 5, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "M15 H22 H16", real: 4503.547, sim: 4489.738, err: 3.21 },
+      { pos: 1, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "M15 H38", real: 4480.727, sim: 4483.013, simPos: 1, err: 2.29 },
+      { pos: 2, code: "PIA", name: "Oscar Piastri", team: "McLaren", plan: "M16 H22 H15", real: 4483.391, sim: 4491.353, simPos: 3, err: 3.21 },
+      { pos: 3, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "M14 H18 H21", real: 4486.880, sim: 4492.937, simPos: 3, err: -0.98 },
+      { pos: 4, code: "SAI", name: "Carlos Sainz", team: "Ferrari", plan: "M19 H34", real: 4496.348, sim: 4481.672, simPos: 1, err: 2.53 },
+      { pos: 5, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "M15 H22 H16", real: 4503.547, sim: 4491.435, simPos: 3, err: 1.75 },
     ],
     compounds: [
-      { c: "S", name: "Soft", offset: -0.600, deg: 0.100, laps: 1, longest: 2, src: "prior" },
-      { c: "M", name: "Medium", offset: 0.000, deg: 0.052, laps: 223, longest: 21, src: "fitted" },
-      { c: "H", name: "Hard", offset: -0.194, deg: 0.049, laps: 648, longest: 43, src: "fitted" },
+      { c: "S", name: "Soft", offset: -0.600, deg: 0.100, curv: 0.0, warm: 1.03, laps: 1, longest: 2, src: "prior" },
+      { c: "M", name: "Medium", offset: 0.000, deg: 0.000, curv: 0.00486, warm: 0.00, laps: 221, longest: 21, src: "fitted" },
+      { c: "H", name: "Hard", offset: -0.484, deg: 0.031, curv: 0.00011, warm: 1.04, laps: 642, longest: 43, src: "fitted" },
     ],
     refCompound: "Medium",
-    kv: [["25.56 s", "pit-stop loss (30 stops)"], ["−0.063 s", "per lap: fuel + track"], ["4.55 s", "lap-1 start penalty"], ["871 / 1009", "clean laps used"]],
+    kv: [["24.79 s", "pit-stop loss (30 stops)"], ["+0.09 s", "per lap in dirty air"], ["1.00 s", "pressure needed to overtake"],
+         ["+100%", "tyre wear on a full tank*"], ["3.49 s", "start + 0.37 s per grid slot"], ["4.3 s", "mean replay error"]],
     insights: [
-      "<b>A one-stop, like the winner.</b> The GA picks M22 → H31. Leclerc won with a one-stop (M15 → H38).",
-      "<b>The two-stops cost about 12 s.</b> In the same car, the McLarens' and Hamilton's 2-stop plans are 11.7 to 12.3 s slower than the GA's plan. A 25.6 s pit loss is expensive at Monza.",
-      "<b>Hard beat Medium.</b> In this race's data the Hard was 0.19 s/lap quicker when new and wore no faster, so the GA uses the Medium only because the rules require two compounds.",
-      "<b>Softs were barely raced</b> (2 laps all race), so they are not offered to the GA. The model cannot calibrate a compound without data.",
-      "<b>Caveat:</b> no traffic, safety cars or tyre management in the model. Read the gap as an upper bound, not proof that the teams got it wrong.",
+      "<b>The model replays the real race well:</b> Leclerc wins within 2.3 s of his real time and the top five finish in the right order.",
+      "<b>A one-stop, like the winner.</b> The GA picks M18 → H35 (the brute-force optimum), 1.5 s quicker than Leclerc's real M15 → H38 in the same car.",
+      "<b>The two-stops cost about 10 s.</b> In Leclerc's car, the McLarens' and Hamilton's 2-stop plans finish P3, 9.9 to 11.5 s behind. A 24.8 s pit loss is expensive at Monza.",
+      "<b>Hard beat Medium.</b> In this race's data the Hard was 0.48 s/lap quicker when new, so the GA runs the Medium only as long as it must.",
+      "<b>*Shaky estimate:</b> the fuel effect on wear hit the edge of its range because the Medium was only run early in the race; the report flags this.",
     ],
   },
 ];
@@ -574,9 +584,10 @@ function render(race) {
   // strategy chart: GA first, then the real drivers sorted by finishing position
   const chart = $("#stratChart");
   chart.innerHTML = "";
-  chart.append(...barRow("GA", "evolved", race.ga.plan, race.laps, "best", true, true));
+  chart.append(...barRow("GA", "evolved", race.ga.plan, race.laps, `P${race.ga.pos} · best`, true, true));
   race.drivers.forEach((d) => {
-    chart.append(...barRow(`P${d.pos} ${d.code}`, d.team, d.plan, race.laps, sign(d.sim - race.ga.sim, 2) + " s", false, false));
+    chart.append(...barRow(`P${d.pos} ${d.code}`, d.team, d.plan, race.laps,
+                           `P${d.simPos} ${sign(d.sim - race.ga.sim, 1)} s`, false, false));
   });
   const axis = document.createElement("div");
   axis.className = "axis";
@@ -599,8 +610,9 @@ function render(race) {
     </tr>`).join("") + `
     <tr class="ga">
       <td class="pos"><span>GA</span></td>
-      <td class="drv"><b>Evolved plan</b> <span class="team">simulated, ${race.refDriver}'s car</span><br>
-          <span class="team" style="font-family:var(--mono)">${race.ga.plan.replaceAll(" ", " → ")}</span></td>
+      <td class="drv"><b>Evolved plan</b> <span class="team">${race.refDriver}'s car, simulated P${race.ga.pos}</span><br>
+          <span class="team" style="font-family:var(--mono)">${race.ga.plan.replaceAll(" ", " → ")}</span><br>
+          <span class="team">pit rules: ${race.ga.rules}</span></td>
       <td class="num">${fmt(race.ga.sim)}</td>
       <td class="num pos-gap">sim</td>
       <td class="num">—</td>
@@ -612,10 +624,12 @@ function render(race) {
     <div class="cmp ${c.c}${c.src === "prior" ? " prior" : ""}">
       <div class="name">${c.name}<span class="src">${c.src === "prior" ? "prior · not used" : "fitted"}</span></div>
       <dl>
-        <dt>pace offset</dt><dd>${sign(c.offset, 3)} s</dd>
+        <dt>pace</dt><dd>${sign(c.offset, 3)} s</dd>
         <dt>wear</dt><dd>${c.deg.toFixed(3)} s/lap</dd>
-        <dt>clean laps</dt><dd>${c.laps}</dd>
-        <dt>longest stint</dt><dd>${c.longest} laps</dd>
+        <dt>curve</dt><dd>${c.curv > 0 ? c.curv.toFixed(4) : "none"}</dd>
+        <dt>warm-up</dt><dd>+${c.warm.toFixed(2)} s</dd>
+        <dt>laps</dt><dd>${c.laps}</dd>
+        <dt>longest</dt><dd>${c.longest} laps</dd>
       </dl>
     </div>`).join("");
   $("#kv").innerHTML = race.kv.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
@@ -623,7 +637,7 @@ function render(race) {
   $("#insights").innerHTML = race.insights.map((t) => `<li>${t}</li>`).join("");
   $("#racePlot").src = race.plot;
   $("#plotCaption").textContent =
-    `${race.name}, the figure the runner saves: GA fitness progress (left), the tyre model fitted to the clean laps (middle), and the strategies with their simulated time vs the GA (right).`;
+    `${race.name}, the figure the runner saves: GA fitness progress (left), the tyre model fitted to the clean laps (middle), and the strategies with their simulated finish and time vs the GA (right).`;
 }
 
 // tabs

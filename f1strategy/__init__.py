@@ -7,7 +7,8 @@ Sub-packages, one per concern:
                 strategy.py (genotype + repair), simulator.py (fitness),
                 genetic_algorithm.py (the GA), search.py (brute-force check)
     realdata/   real races: f1_data.py (FastF1 / OpenF1 loading),
-                calibration.py (tyre model fitted to the real laps)
+                calibration.py (tyre model fitted to the real laps),
+                field.py (the real field as rivals, overtaking calibration)
     reporting/  output: formatting.py (text helpers), real_race_report.py
                 (console report + plot), visualize.py (HTML race report)
 

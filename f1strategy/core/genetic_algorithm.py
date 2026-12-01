@@ -6,17 +6,23 @@ The GA treats the race simulator as a black box: it hands over a strategy and
 gets back a number (race time, lower is better). Nothing in here knows how
 tires degrade.
 
+An individual is a plan (list of stints) plus, in reactive mode, a set of pit
+rules (a ``Policy``, see strategy.py). Without reactive mode the policy is
+simply never used or mutated.
+
 Overview of one generation
 --------------------------
-1. Elitism    -- copy the best ``elitism`` strategies straight into the next
+1. Elitism    -- copy the best ``elitism`` individuals straight into the next
                  generation, so the best solution found is never lost.
 2. Selection  -- pick parents by tournament selection.
-3. Crossover  -- "lap-cut" crossover (stint-aware, always respects race length).
-4. Mutation   -- one of four strategy-level edits (compound, pit timing,
-                 add a stop, remove a stop).
-5. Repair     -- every child is made legal again (see strategy.repair).
+3. Crossover  -- "lap-cut" crossover on the plan (stint-aware, always respects
+                 race length) and uniform crossover on the pit rules.
+4. Mutation   -- one of four plan edits (compound, pit timing, add a stop,
+                 remove a stop) or, in reactive mode, a small change to one
+                 pit-rule gene.
+5. Repair     -- every child plan is made legal again (see strategy.repair).
 6. Evaluate   -- simulate the race; results are cached because the same
-                 strategy often appears many times.
+                 individual often appears many times.
 
 The run stops after ``generations`` generations, or earlier if the best race
 time has not improved by at least ``min_improvement`` seconds for ``patience``
@@ -33,10 +39,15 @@ from typing import Callable
 from f1strategy.config import GAConfig, RaceConfig
 from f1strategy.core.simulator import make_fitness
 from f1strategy.core.strategy import (
+    NO_POLICY,
+    Policy,
     Stint,
     Strategy,
+    crossover_policy,
     describe,
+    mutate_policy,
     other_compound,
+    random_policy,
     random_strategy,
     repair,
     strategy_key,
@@ -44,8 +55,19 @@ from f1strategy.core.strategy import (
 
 
 # ---------------------------------------------------------------------------
-# Result containers
+# Individuals and result containers
 # ---------------------------------------------------------------------------
+@dataclass
+class Individual:
+    """One member of the population: a plan plus (optional) pit rules."""
+
+    plan: Strategy
+    policy: Policy = NO_POLICY
+
+    def key(self) -> tuple:
+        return (strategy_key(self.plan), self.policy)
+
+
 @dataclass
 class GenerationStats:
     generation: int
@@ -54,6 +76,7 @@ class GenerationStats:
     worst_time: float
     best_strategy: Strategy
     unique_strategies: int    # a simple measure of population diversity
+    best_policy: Policy = NO_POLICY
 
 
 @dataclass
@@ -64,6 +87,7 @@ class GAResult:
     generations_run: int = 0
     stopped_early: bool = False
     evaluations: int = 0      # number of (uncached) race simulations
+    best_policy: Policy = NO_POLICY
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +122,8 @@ def lap_cut_crossover(
     race-length constraint can never be broken by this operator.
 
     If ``c`` falls inside a stint, the junction becomes a pit stop. A very
-    short leftover piece is cleaned up by ``repair`` (merged into a neighbour).
+    short leftover piece is cleaned up by ``repair`` (merged into a neighbour),
+    which also re-assigns the tyre sets.
     """
     c = rng.randint(1, cfg.total_laps - 1)
     child1 = _slice_laps(a, 0, c) + _slice_laps(b, c, cfg.total_laps)
@@ -107,7 +132,7 @@ def lap_cut_crossover(
 
 
 # ---------------------------------------------------------------------------
-# Mutation operators
+# Mutation operators (on the plan)
 # ---------------------------------------------------------------------------
 # Each operator returns a *new* list (parents are never modified in place) and
 # may produce an illegal strategy -- ``mutate`` repairs afterwards.
@@ -186,6 +211,7 @@ class GeneticAlgorithm:
         self.race_cfg = race_cfg
         self.ga_cfg = ga_cfg
         self.rng = random.Random(ga_cfg.seed)
+        self.reactive = race_cfg.reactive and race_cfg.traffic.enabled
         self._cache: dict[tuple, float] = {}
         self.evaluations = 0
         # Black-box fitness: our race time (multi-car race if traffic is on).
@@ -204,36 +230,48 @@ class GeneticAlgorithm:
         self._mutation_weights = list(MUTATION_WEIGHTS.values())
 
     # ----- fitness -------------------------------------------------------
-    def fitness(self, strategy: Strategy) -> float:
+    def fitness(self, ind: Individual) -> float:
         """Race time in seconds (cached: the simulator is deterministic)."""
-        key = strategy_key(strategy)
+        key = ind.key()
         if key not in self._cache:
-            self._cache[key] = self._race_time(strategy)
+            policy = ind.policy if self.reactive else None
+            self._cache[key] = self._race_time(ind.plan, policy)
             self.evaluations += 1
         return self._cache[key]
 
     # ----- operators -----------------------------------------------------
-    def tournament_select(self, population: list[Strategy], fitnesses: list[float]) -> Strategy:
+    def random_individual(self) -> Individual:
+        plan = random_strategy(self.race_cfg, self.rng)
+        return Individual(plan, random_policy(self.rng) if self.reactive else NO_POLICY)
+
+    def tournament_select(self, population: list[Individual], fitnesses: list[float]) -> Individual:
         """Pick ``tournament_size`` individuals at random; return the fastest."""
         contenders = self.rng.sample(range(len(population)), self.ga_cfg.tournament_size)
         winner = min(contenders, key=lambda i: fitnesses[i])
         return population[winner]
 
-    def crossover(self, a: Strategy, b: Strategy) -> tuple[Strategy, Strategy]:
-        if self.rng.random() < self.ga_cfg.crossover_rate:
-            return lap_cut_crossover(a, b, self.race_cfg, self.rng)
-        return list(a), list(b)
+    def crossover(self, a: Individual, b: Individual) -> tuple[Individual, Individual]:
+        if self.rng.random() >= self.ga_cfg.crossover_rate:
+            return Individual(list(a.plan), a.policy), Individual(list(b.plan), b.policy)
+        p1, p2 = lap_cut_crossover(a.plan, b.plan, self.race_cfg, self.rng)
+        if self.reactive:
+            return (Individual(p1, crossover_policy(a.policy, b.policy, self.rng)),
+                    Individual(p2, crossover_policy(b.policy, a.policy, self.rng)))
+        return Individual(p1, a.policy), Individual(p2, b.policy)
 
-    def mutate(self, s: Strategy) -> Strategy:
+    def mutate(self, ind: Individual) -> Individual:
         if self.rng.random() >= self.ga_cfg.mutation_rate:
-            return s
+            return ind
+        if self.reactive and self.rng.random() < self.ga_cfg.policy_mutation_share:
+            return Individual(ind.plan, mutate_policy(ind.policy, self.rng))
         op = self.rng.choices(self._mutation_ops, weights=self._mutation_weights, k=1)[0]
-        return repair(op(s, self.race_cfg, self.rng), self.race_cfg, self.rng)
+        return Individual(repair(op(ind.plan, self.race_cfg, self.rng), self.race_cfg, self.rng), ind.policy)
 
     # ----- one generation ------------------------------------------------
-    def next_generation(self, population: list[Strategy], fitnesses: list[float]) -> list[Strategy]:
+    def next_generation(self, population: list[Individual], fitnesses: list[float]) -> list[Individual]:
         order = sorted(range(len(population)), key=lambda i: fitnesses[i])
-        new_pop = [list(population[i]) for i in order[: self.ga_cfg.elitism]]
+        new_pop = [Individual(list(population[i].plan), population[i].policy)
+                   for i in order[: self.ga_cfg.elitism]]
 
         while len(new_pop) < self.ga_cfg.population_size:
             p1 = self.tournament_select(population, fitnesses)
@@ -244,15 +282,16 @@ class GeneticAlgorithm:
                 new_pop.append(self.mutate(c2))
         return new_pop
 
-    def _stats(self, gen: int, population: list[Strategy], fitnesses: list[float]) -> GenerationStats:
+    def _stats(self, gen: int, population: list[Individual], fitnesses: list[float]) -> GenerationStats:
         best_i = min(range(len(population)), key=lambda i: fitnesses[i])
         return GenerationStats(
             generation=gen,
             best_time=fitnesses[best_i],
             mean_time=statistics.fmean(fitnesses),
             worst_time=max(fitnesses),
-            best_strategy=list(population[best_i]),
-            unique_strategies=len({strategy_key(p) for p in population}),
+            best_strategy=list(population[best_i].plan),
+            unique_strategies=len({p.key() for p in population}),
+            best_policy=population[best_i].policy,
         )
 
     # ----- main loop -----------------------------------------------------
@@ -263,12 +302,12 @@ class GeneticAlgorithm:
         format_time: Callable[[float], str] = lambda t: f"{t:.3f}s",
     ) -> GAResult:
         cfg = self.ga_cfg
-        population = [random_strategy(self.race_cfg, self.rng) for _ in range(cfg.population_size)]
+        population = [self.random_individual() for _ in range(cfg.population_size)]
         fitnesses = [self.fitness(p) for p in population]
 
         stats = self._stats(0, population, fitnesses)
         history = [stats]
-        best_time, best_strategy = stats.best_time, stats.best_strategy
+        best_time, best_strategy, best_policy = stats.best_time, stats.best_strategy, stats.best_policy
         stall = 0
         stopped_early = False
 
@@ -290,7 +329,7 @@ class GeneticAlgorithm:
             else:
                 stall += 1
             if stats.best_time < best_time:
-                best_time, best_strategy = stats.best_time, stats.best_strategy
+                best_time, best_strategy, best_policy = stats.best_time, stats.best_strategy, stats.best_policy
 
             if verbose and (gen % report_every == 0 or stall == 0):
                 self._print_stats(stats, format_time)
@@ -308,11 +347,16 @@ class GeneticAlgorithm:
             generations_run=gen,
             stopped_early=stopped_early,
             evaluations=self.evaluations,
+            best_policy=best_policy if self.reactive else NO_POLICY,
         )
 
-    @staticmethod
-    def _print_stats(s: GenerationStats, format_time: Callable[[float], str]) -> None:
+    def _print_stats(self, s: GenerationStats, format_time: Callable[[float], str]) -> None:
+        rules = ""
+        if self.reactive and s.best_policy.active:
+            p = s.best_policy
+            rules = (f"  [cover {p.cover_window}L/{p.cover_gap:g}s, "
+                     f"undercut {p.undercut_window}L after {p.undercut_patience}]")
         print(
             f"{s.generation:>5} {format_time(s.best_time):>12} {format_time(s.mean_time):>12} "
-            f"{s.unique_strategies:>7}  {describe(s.best_strategy)}"
+            f"{s.unique_strategies:>7}  {describe(s.best_strategy)}{rules}"
         )

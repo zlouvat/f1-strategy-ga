@@ -85,6 +85,9 @@ class TireModel:
         cliff_rate:  Extra penalty = cliff_rate * (age - cliff_lap)^2 seconds.
         warmup_penalty: Extra seconds on the out-lap after a pit stop, while
                      the new set comes up to temperature (harder = slower).
+        curvature:   Non-linear wear, ``curvature * age^2`` seconds. The
+                     real-data calibration measures it; the synthetic race
+                     uses 0 (purely linear wear until the cliff).
     """
 
     pace_offset: float
@@ -92,6 +95,7 @@ class TireModel:
     cliff_lap: int
     cliff_rate: float
     warmup_penalty: float = 0.0
+    curvature: float = 0.0
 
 
 # Edit these to change how the tires behave. Softs: quick but short-lived.
@@ -112,17 +116,22 @@ class RivalCar:
     """One opponent with a fixed strategy.
 
     Attributes:
-        name:          Display name (fictional teams).
+        name:          Display name (fictional teams, or real driver codes).
         pace_offset:   Seconds per lap slower than our car (negative = faster).
         plan:          Compound for each stint, e.g. "SHS" = Soft, Hard, Soft.
         pit_fractions: When each stop happens, as a fraction of race distance
                        (one per stop), so the plan scales with ``total_laps``.
+        stint_laps:    Exact stint lengths instead of ``pit_fractions`` (used
+                       for real drivers, whose actual stints are known).
+        start_ages:    Tyre age of each stint's set at the start (0 = new set).
     """
 
     name: str
     pace_offset: float
     plan: str
-    pit_fractions: tuple[float, ...]
+    pit_fractions: tuple[float, ...] = ()
+    stint_laps: tuple[int, ...] = ()
+    start_ages: tuple[int, ...] = ()
 
 
 # A plausible Bahrain field: a mix of 1- and 2-stop plans, listed in grid
@@ -163,6 +172,20 @@ class TrafficConfig:
     min_gap: float = 0.5              # s; how close a car can follow without passing
     overtake_threshold: float = 0.5   # s/lap pace advantage needed to pass (DRS helps)
     overtake_cost: float = 0.4        # s the passing car loses on that lap
+    # Real-race mode: start each car with its own time offset (instead of
+    # grid_gap per slot) and skip traffic on lap 1, so that the simulated
+    # order and gaps after lap 1 are exactly the real ones.
+    start_offsets: tuple[float, ...] = ()       # one per rival, same order as ``rivals``
+    our_start_offset: float | None = None
+    lap1_traffic: bool = True
+    # Pressure passing: a car stuck behind another adds up its pace advantage
+    # lap after lap and passes once the total reaches ``overtake_threshold``
+    # (then measured in seconds, not s/lap). So a slightly faster car gets by
+    # after a few laps of DRS pressure instead of never. Used for real races.
+    # The pressure is kept while the car stays within ``pressure_range`` s of
+    # the car ahead and lost once it drops further back.
+    pressure_passing: bool = False
+    pressure_range: float = 1.5
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +231,16 @@ class RaceConfig:
     # Compounds the GA may choose from. The real-data runner restricts this
     # to the compounds it could calibrate from the race (see calibration.py).
     compounds: tuple[Compound, ...] = tuple(Compound)
+    # Tyre sets available for the race, as (compound, age in laps) pairs.
+    # None = unlimited new sets (synthetic mode). With an inventory, each
+    # stint needs its own set and a used set starts at its real age.
+    tyre_sets: tuple[tuple[Compound, int], ...] | None = None
+
+    # --- Reactive strategy ------------------------------------------------
+    # If True (and traffic is on), the GA also evolves pit *rules* (a
+    # Policy, see strategy.py) that can bring a planned stop forward in
+    # reaction to rivals: covering an undercut, or undercutting when stuck.
+    reactive: bool = False
 
     # --- Derived values -------------------------------------------------
     @property
@@ -255,6 +288,12 @@ class RaceConfig:
             raise ValueError("compounds (the GA's allowed compounds) is empty")
         if self.require_two_compounds and len(set(self.compounds)) < 2:
             raise ValueError("the two-compound rule needs at least two allowed compounds")
+        if self.tyre_sets is not None:
+            usable = [c for c, _ in self.tyre_sets if c in self.compounds]
+            if len(usable) < low:
+                raise ValueError(f"only {len(usable)} usable tyre sets, but at least {low} stints are needed")
+            if self.require_two_compounds and len(set(usable)) < 2:
+                raise ValueError("the tyre inventory needs sets of at least two allowed compounds")
         if self.traffic.enabled:
             n_cars = len(self.traffic.rivals) + 1
             if not 1 <= self.traffic.our_grid_position <= n_cars:
@@ -277,6 +316,7 @@ class GAConfig:
     elitism: int = 2                  # best N copied unchanged each generation
     patience: int = 40                # stop after N generations w/o improvement
     min_improvement: float = 1e-3     # s; smaller gains count as "no improvement"
+    policy_mutation_share: float = 0.3  # share of mutations that edit the pit rules (reactive mode)
     seed: int | None = 42             # None = different run every time
 
     def validate(self) -> None:
@@ -331,3 +371,22 @@ class RealRaceSettings:
     fallback_pit_loss: float = 22.0        # prior if no clean pit stop can be measured
     fallback_start_penalty: float = 4.0    # prior if lap 1 cannot be measured
     pit_loss_override: float | None = None  # set to force a pit loss instead of measuring it
+
+    # --- Tyre model shape (fitted; these only set the search) -----------
+    fuel_wear_grid: tuple[float, ...] = tuple(round(0.1 * i, 1) for i in range(11))  # 0.0 .. 1.0
+    fit_curvature: bool = True             # fit a non-linear (age^2) wear term per compound
+    min_stops_for_warmup: int = 3          # stops per compound needed to measure its warm-up
+
+    # --- Tyre sets ---------------------------------------------------------
+    # The reference driver's race inventory = every set they actually used in
+    # the race (at its real age) + enough NEW sets to reach these counts.
+    # Prior: typical sets left on race day from Pirelli's 13-set allocation.
+    new_sets: dict[str, int] = field(default_factory=lambda: {"SOFT": 1, "MEDIUM": 2, "HARD": 2})
+    tyre_sets_override: str | None = None  # e.g. "S3 S0 M0 M0 H0" (compound letter + age)
+
+    # --- The field (traffic) -------------------------------------------------
+    use_traffic: bool = True               # race against the real field (False = clean air)
+    dirty_air_gap: float = 1.5             # s; laps closer than this to the car ahead get a
+                                           # fitted dirty-air term, so pace = free-air pace
+    overtake_grid: tuple[float, ...] = tuple(round(0.25 * i, 2) for i in range(0, 21))  # 0 .. 5 s of pressure
+    reactive: bool = True                  # evolve reactive pit rules (needs traffic)

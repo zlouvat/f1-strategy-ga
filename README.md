@@ -81,6 +81,7 @@ f1strategy/               the code, one sub-package per concern
   realdata/               real races
     f1_data.py              load + normalise (FastF1, OpenF1 fallback)
     calibration.py          fit the tire model to the real laps
+    field.py                the real field as rivals; calibrate overtaking
   reporting/              output
     formatting.py           time formatting, ASCII chart, log-to-file helper
     real_race_report.py     console report, written summary, plot
@@ -102,17 +103,20 @@ them from.
 
 ```
 pip install fastf1 matplotlib          # also installs numpy and pandas
-python run_real_race.py                # 2024 Spanish GP, simulated in the winner's car
+python run_real_race.py                # 2024 Spanish GP, the winner's car vs the real field
 python run_real_race.py --event Monza  # 2024 Italian GP
 python run_real_race.py --year 2025 --event "Spanish Grand Prix" --driver NOR
 python run_real_race.py --exhaustive   # also brute-force every <=2-stop plan to check the GA
+python run_real_race.py --no-reactive  # evolve the pit plan only (no reactive pit rules)
+python run_real_race.py --no-traffic   # race alone in clean air (the simpler model)
+python run_real_race.py --sets "S3 S0 M0 H0 H0"   # choose the tyre sets (compound + age)
 python run_real_race.py --help
 ```
 
 To change the race, pass `--year/--event`. The event can be a name or a
-round number. You can also edit `RealRaceSettings` in `f1strategy/config.py`. Choose a dry
-race: laps under the safety car or VSC are dropped automatically, but a race
-with many of them leaves little clean data.
+round number. You can also edit `RealRaceSettings` in `f1strategy/config.py`.
+Choose a dry race: laps under the safety car or VSC are dropped automatically,
+but a race with many of them leaves little clean data.
 
 **Data source and the FastF1 sign-in.** FastF1 is the primary source. Since
 FastF1 3.10, Formula 1's timing server needs a signed-in F1 account with an
@@ -121,56 +125,82 @@ FastF1 3.10, Formula 1's timing server needs a signed-in F1 account with an
 falls back automatically to [OpenF1](https://openf1.org), which serves the
 same official timing data without an account. `--source fastf1|openf1` forces
 one source. Both are converted to the same lap table, so everything after
-loading is identical. On the 2024 Spanish GP, both sources give the same
-calibration and the same official race times. Downloads are cached in
-`cache/`, so later runs work offline.
+loading is identical. Downloads are cached in `cache/`, so later runs work
+offline.
+
+### What the simulation includes
+
+| Feature | Where it comes from |
+|---|---|
+| **The real field.** The GA's car (the winner's car by default) races every other finisher. Each rival has its fitted free-air pace, its actual stints and its real tyre-set ages. | `realdata/field.py` |
+| **Real lap 1.** Lap 1 is chaos, not strategy, so every car starts with the real order and gaps at the end of lap 1. Pace, tyres, stops and traffic decide from lap 2 on. | real lap-1 times |
+| **Overtaking.** A car stuck behind another builds up "pressure" from its pace advantage, lap after lap. It passes once the pressure reaches a threshold. The threshold is calibrated by replaying the whole race with everyone's real strategy and minimising the error against the real race times. | 1.75 s at Barcelona, 1.0 s at Monza |
+| **Tyre sets.** The GA may only use the sets the driver actually had. Each stint needs its own set, and a used set starts worn. The freshest sets go to the longest stints (the optimal assignment under linear wear). | sets used in the race + a prior for unused new sets |
+| **Tyre model.** Linear wear, plus extra wear while heavy with fuel, plus curvature (wear that accelerates with age), plus a warm-up penalty on cold out-laps for each compound. Beyond the longest real stint, a "cliff" prior applies. | fitted to every clean lap |
+| **Reactive pit rules.** Besides the plan, the GA evolves two rules that can bring the next stop forward: *cover* (a rival close behind pits, so we pit next lap) and *undercut* (stuck behind a car for N laps, so we pit now). | evolved genes |
+
+Not included: safety cars and VSCs, retirements, driver errors and tyre
+management. The report says this in its caveat.
 
 ### Pipeline
 
 ```
-realdata/f1_data.py  ->  realdata/calibration.py  ->  RaceConfig  ->  core/ (GA + simulator)  ->  reporting/real_race_report.py
- load + normalise         fit the tire model           parameters      evolve a strategy          compare with the real race
+realdata/f1_data.py -> realdata/calibration.py -> realdata/field.py -> core/ (GA + simulator) -> reporting/
+ load + normalise       tyre model, pit loss,       the real field,      evolve plan + pit rules    compare with
+                        lap 1, dirty air            overtaking                                      the real race
 ```
 
 The GA, the representation with its repair, and the simulator in `core/` are
 the same modules the synthetic mode uses. The GA never sees the data. Real
-data reaches the simulator only as calibrated parameters.
-`tests/test_calibration.py` checks the calibration on a synthetic race with
-known parameters (no internet needed).
+data reaches the simulator only as calibrated parameters. The tests in
+`tests/` (35 of them, no internet needed) check that the calibration recovers
+known parameters from a synthetic race. They also check that the pit rules,
+pressure passing and tyre-set rules behave exactly as described.
 
-### How the tire model is calibrated from the data
+### How the model is calibrated from the data
 
 1. **Clean laps.** These are dropped: lap 1, in-laps and out-laps, any lap
    that is not fully green (yellow, SC, VSC, red), the restart lap, wet
    compounds, laps slower than 107% of the fastest, and, after a first fit,
    residual outliers beyond 3σ.
 2. **One least-squares fit (NumPy) on all clean laps:**
-   `lap = a + driver[d] + offset[compound] + deg[compound] × tire_age + k × lap_number`.
-   - The driver terms take car speed out of the compound estimates.
-   - `k` is the combined effect of fuel burn and track grip. The two cannot be
-     separated from lap times alone.
-   - A compound with fewer than 30 clean laps is not fitted and is not offered
-     to the GA.
-3. **Pit loss** = in-lap + out-lap − 2 × the median of the driver's nearby
-   clean laps. The median is taken over all green-flag stops.
-   **Start penalty** = real lap 1 − the model's prediction, using the top
-   finishers.
-4. **Mapping into the simulator:** `wear_rate = deg`, `pace_offset = offset`,
-   `fuel_time_per_kg = −k / fuel_per_lap`, `base_lap_time = a + k(N+1)`.
-   Beyond the longest real stint on a compound, a quadratic "cliff" penalty
-   applies, so the GA cannot exploit untested extrapolation.
+   `lap = a + driver[d] + offset[c] + deg[c] × W(φ) + curv[c] × age² + dirty_air × [following] + k × lap`.
+   - **Driver terms** take car speed out of the compound estimates.
+   - **Dirty air:** laps that crossed the line within 1.5 s of another car
+     get a 0/1 term (0.31 s/lap at Barcelona, 0.09 s/lap at Monza). So each
+     driver's pace is *free-air* pace, and the traffic simulation adds the
+     traffic back. Dropping those laps instead would bias drivers who spent
+     long spells following, so they are kept.
+   - **W(φ)** is fuel-weighted tyre age: each lap counts `1 + φ × fuel
+     fraction`. φ enters the model non-linearly, so it is *profiled*. The
+     model is refitted for φ = 0, 0.1, …, 1 and the φ with the smallest error
+     is kept.
+   - **Curvature** terms that come out negative (tyres getting faster with
+     age) are removed and the model is refitted.
+   - **`k`** is the combined effect of fuel burn and track grip. The two
+     cannot be separated from lap times alone.
+3. **Pit loss** = real in-lap + out-lap − the model's prediction for those
+   laps, as a median over green-flag stops. Grouped by the compound fitted at
+   the stop, the extra loss gives each compound's **warm-up** penalty.
+   **Lap 1:** a line through (grid slot, real lap 1 − model) gives the start
+   penalty and the extra time per grid slot.
+4. **Mapping into the simulator:** `wear_rate = deg`, `curvature = curv`,
+   `fuel_wear_factor = φ`, `fuel_time_per_kg = −k / fuel_per_lap`,
+   `base_lap_time = a + k(N+1)`. The test suite checks that the simulator's
+   lap-by-lap wear equals the closed form used in the fit.
 
 Assumed values (priors, not measured) are listed in `RealRaceSettings`: start
-fuel, cliff rate and fallbacks. The report labels each value as
-measured or prior.
+fuel, cliff rate, the number of unused new tyre sets, and fallbacks. The
+report labels each value as measured or prior.
 
-### How the comparison is made fair
+### How the comparison is made fair, and how good the model is
 
-The GA's car is the reference driver's car (default: the winner), racing in
-clean air. **Every real strategy is re-simulated in the same car**, so the
-face-off compares strategies, not cars, traffic or luck. A model check also
-simulates each driver's real strategy with *their own* fitted pace and
-compares it with their real race time.
+**Every real top-5 strategy is re-run in the same car, in the same simulated
+race**, so the face-off compares strategies, not cars or luck. The **model
+check** replays the whole race with everybody's real strategy and compares
+each driver's simulated time and position with reality. If the reference
+car's own replay is more than 5 s off, the summary starts with a caution:
+gaps of that size between strategies are within the model's error.
 
 ### Example output (2024 Spanish GP, FastF1 data)
 
@@ -181,49 +211,63 @@ The full output is in `examples/spanish_gp_2024_output.txt` and the plot is
 ![GA vs real strategies, 2024 Spanish GP](examples/spanish_gp_2024.png)
 
 ```
-Clean laps used: 1061 of 1310.   residual std 0.329 s
-  compound source    offset vs new Soft  deg s/lap  clean laps  drivers  longest stint
-  Soft     fitted                +0.000      0.099         400       20          26 laps
-  Medium   fitted                +0.190      0.081         372       19          32 laps
-  Hard     fitted                +0.238      0.083         289       13          37 laps
-  race progress k        -0.061 s/lap (fitted; fuel burn + track grip)
-  pit-stop loss          22.34 s (measured; median of 42 green-flag stops)
-  start penalty (lap 1)  3.52 s (measured)
+  compound source    offset     deg     curv  warm-up  clean laps  longest stint
+  Soft     fitted    +0.000   0.064  0.00152     0.15         397        26 laps
+  Medium   fitted    +0.125   0.073  0.00000     0.00         371        32 laps
+  Hard     fitted    +0.137   0.071  0.00012     0.94         290        37 laps
+  fuel effect on wear    phi = 0.2: a full tank wears tyres 20% faster
+  dirty air              +0.311 s/lap when within 1.5 s of another car (285 laps)
+  pit-stop loss          22.46 s (measured; 42 green-flag stops)
+  lap 1                  start penalty 3.17 s + 0.39 s per grid slot further back
+  overtaking             a car must build up 1.75 s of pace advantage to pass
+Tyre sets available to VER's car: S new, S(3 laps), M new, M new, H new, H new
 
-Best evolved strategy: S20 -> M23 -> M23  (2 stops, pit lap 20, 43)   1:28:15.608
-Brute force over all legal strategies with <= 2 stops: same optimum (--exhaustive)
+Plan:       S18 -> M24 -> M24  (2 stops, pit lap 18, 42)
+Pit rules:  undercut after 1 laps stuck if our stop is <= 6 laps away
+Race time:  1:28:15.779 (5295.779 s), finishes P1, 1.8 s lost in traffic
+Brute force: 33414 plans checked, same best plan -> GA +0.000 s
 
-Real race (top 5)                              race time      gap
-  P1  Max Verstappen    S17* -> M27 -> S22     1:28:20.227
-  P2  Lando Norris      S23 -> M24 -> S19*     1:28:22.446   +2.219
-  P3  Lewis Hamilton    S16* -> M27 -> S23*    1:28:38.017  +17.790
-  P4  George Russell    S15* -> M21 -> H30     1:28:42.547  +22.320
-  P5  Charles Leclerc   S24 -> M23 -> S19*     1:28:42.936  +22.709      (* = used set)
+Strategy face-off: every strategy driven by VER's car, against the real field
+  GA best                          1:28:15.779      P1        --
+  RUS's  S15* -> M21 -> H30        1:28:24.526      P2     +8.75
+  VER's  S17* -> M27 -> S22        1:28:26.144      P2    +10.37
+  NOR's  S23 -> M24 -> S19*        1:28:27.129      P2    +11.35
 
-Strategy face-off, all in VER's car, clean air:
-  GA best                     1:28:15.608
-  NOR's  S23 -> M24 -> S19*   1:28:16.052   +0.44
-  LEC's  S24 -> M23 -> S19*   1:28:16.284   +0.68
-  VER's  S17* -> M27 -> S22   1:28:17.034   +1.43
-  HAM's  S16* -> M27 -> S23*  1:28:17.630   +2.02
-  RUS's  S15* -> M21 -> H30   1:28:21.612   +6.00
-
-Model check (own car pace): real time is 3.2-12.1 s (0.06-0.23%) slower than simulated
+Model check: the whole race replayed with everyone's REAL strategy
+  driver    real   sim     real time     simulated     error
+  NOR         P2    P1   1:28:22.446   1:28:22.951    +0.50s
+  VER         P1    P2   1:28:20.227   1:28:26.144    +5.92s
+  HAM         P3    P4   1:28:38.017   1:28:34.653    -3.36s
+  LEC         P5    P5   1:28:42.936   1:28:38.331    -4.61s
+  mean absolute error over all lead-lap finishers: 5.5 s
 ```
 
-Summary from the same run: the GA agrees with the teams on a two-stop race and
-on avoiding the Hard. The Hard is slower than the Medium when new and wears no
-better in this race's data, which is why only Russell ran it. The GA's last
-stint is a second Medium where four of the top five fitted Softs. In this
-model the difference is under half a second.
+**Reading it.** The GA agrees with the teams on a two-stop race. It starts on
+the new Soft and saves the used one. In this race's data the Hard is no
+faster than the Medium as both age, so the GA never uses it; only Russell ran
+one. The GA's plan wins the simulated race. But the model replays
+Verstappen's own race 5.9 s slow, mostly time lost in simulated traffic, so
+much of the 10 s gap to his real plan is within the model's error. The summary
+says exactly that.
 
-`--event Monza` gives a contrasting race. The GA picks a one-stop (M22 → H31)
-like winner Leclerc. The McLarens' two-stop plans come out about 12 s slower
-in the same car.
+**`--event Monza`** is a stronger result. The model replays Leclerc's win
+within 2.3 s and gets the top five in the right order. The GA picks a
+one-stop (M18 → H35, the brute-force optimum) that is 1.5 s quicker than
+Leclerc's real M15 → H38. The McLarens' and Hamilton's two-stop plans come out
+about 10–11 s slower in the same car. In this race's data the Hard was 0.48
+s/lap quicker than the Medium when new.
 
-The plot has three panels: GA fitness progress, the calibrated degradation
-lines over the clean laps they came from, and a broadcast-style chart of the
-strategies.
+**Pit rules.** In both races the GA evolves active rules, but they never fire:
+the evolved plan already keeps the car out of trouble. The tests show both
+rules firing in hand-built situations (`tests/test_realism.py`).
+
+The plot has three panels:
+- **GA fitness progress.**
+- **The calibrated tyre model.** Laps are corrected for car pace, fuel and
+  dirty air, so each compound's curve can be seen against the laps it was
+  fitted to.
+- **The strategy chart.** One bar per strategy, with used sets hatched and the
+  simulated finishing position next to each bar.
 
 ## Synthetic mode
 
