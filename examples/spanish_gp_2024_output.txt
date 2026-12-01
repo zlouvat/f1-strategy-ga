@@ -1,0 +1,115 @@
+
+======================================================================================
+2024 Spanish Grand Prix (Barcelona) -- data from FastF1 3.10.0
+======================================================================================
+Race distance: 66 laps | drivers: 20 | winner: Max Verstappen (Red Bull Racing)
+Neutralised: none -- no safety car, VSC or red flag
+Weather: the weather feed recorded some rain, but every lap was run on dry tyres.
+Compounds used:  Soft 511 laps / 30 stints (longest 25),  Medium 439 laps / 19 stints (longest 32),  Hard 360 laps / 13 stints (longest 37)
+
+======================================================================================
+Calibration: model parameters estimated from the real laps (see calibration.py)
+======================================================================================
+Clean laps used: 1061 of 1310. Dropped:
+     20  lap 1 (standing start)
+     84  in-lap or out-lap
+     82  slower than 107% of fastest
+     63  outlier (> 3 sigma)
+
+Fitted model:  lap = base + driver + compound offset + deg x tyre_age + k x lap
+  residual std 0.329 s  (how far a clean lap typically is from the model)
+
+  compound source    offset vs new Soft  deg s/lap  clean laps  drivers  longest stint
+  Soft     fitted                +0.000      0.099         400       20          26 laps
+  Medium   fitted                +0.190      0.081         372       19          32 laps
+  Hard     fitted                +0.238      0.083         289       13          37 laps
+
+  race progress k        -0.061 s/lap (fitted; fuel burn + track grip; 4.0 s from lap 1 to the end)
+  pit-stop loss          22.34 s (measured; median of 42 green-flag stops, range 20.0-30.8 s)
+  start penalty (lap 1)  3.52 s (measured)
+  reference car          VER: base lap 76.411 s (empty tank, new Soft)
+  car+driver pace        NOR -0.03, VER +0.00, HAM +0.13, RUS +0.16, LEC +0.28, PIA +0.28  (s/lap)
+
+Priors (assumed, not measured): start fuel 100 kg, cliff rate 0.05 s/lap^2 beyond the longest real stint.
+
+======================================================================================
+Genetic algorithm: pop 80, <= 200 generations, tournament 3, elitism 2, seed 42
+======================================================================================
+Rules: stints 5-61 laps, <= 3 stops, >= 2 compounds from Soft, Medium, Hard
+
+
+Finished after 59 generations (plateau), 3248 race simulations, 0.18 s.
+
+Best race time (s) per generation
+   5296.26 |*****                                                       
+   5296.20 |                                                            
+   5296.14 |                                                            
+   5296.08 |                                                            
+   5296.02 |     *                                                      
+   5295.96 |                                                            
+   5295.90 |                                                            
+   5295.84 |                                                            
+   5295.79 |      ***                                                   
+   5295.73 |                                                            
+   5295.67 |         *****                                              
+   5295.61 |              **********************************************
+           +------------------------------------------------------------
+            gen 0                                               gen 59
+
+======================================================================================
+Best evolved strategy
+======================================================================================
+S20 -> M23 -> M23  (2 stops, pit lap 20, 43)
+Simulated race time: 1:28:15.608 (5295.608 s)
+
+  stint  tyre    laps      laps   avg lap     first      last
+      1  Soft      20    1-20      80.997    83.980    81.183
+      2  Medium    23   21-43      79.640    79.423    79.856
+      3  Medium    23   44-66      78.229    78.012    78.445
+  (lap times exclude the 22.3 s pit loss; lap 1 includes the start)
+
+======================================================================================
+The real race: top 5 (2024 Spanish Grand Prix)
+======================================================================================
+  pos driver                team              stops  strategy (* = used set)        race time      gap
+  P1  Max Verstappen        Red Bull Racing       2  S17* -> M27 -> S22           1:28:20.227         
+  P2  Lando Norris          McLaren               2  S23 -> M24 -> S19*           1:28:22.446   +2.219
+  P3  Lewis Hamilton        Mercedes              2  S16* -> M27 -> S23*          1:28:38.017  +17.790
+  P4  George Russell        Mercedes              2  S15* -> M21 -> H30           1:28:42.547  +22.320
+  P5  Charles Leclerc       Ferrari               2  S24 -> M23 -> S19*           1:28:42.936  +22.709
+
+======================================================================================
+Strategy face-off: every strategy driven by the SAME car (VER), clean air
+======================================================================================
+  strategy                                simulated time     vs GA
+  GA best                                    1:28:15.608        --
+  NOR's  S23 -> M24 -> S19*                  1:28:16.052     +0.44
+  LEC's  S24 -> M23 -> S19*                  1:28:16.284     +0.68
+  VER's  S17* -> M27 -> S22                  1:28:17.034     +1.43
+  HAM's  S16* -> M27 -> S23*                 1:28:17.630     +2.02
+  RUS's  S15* -> M21 -> H30                  1:28:21.612     +6.00
+
+======================================================================================
+Model check: each driver's real strategy simulated with THEIR car pace vs reality
+======================================================================================
+  driver     real time   simulated  difference   (real is slower: traffic, tyre saving, lap 1 position fights)
+  VER      1:28:20.227 1:28:17.034      +3.19s  (+0.06%)
+  NOR      1:28:22.446 1:28:14.296      +8.15s  (+0.15%)
+  HAM      1:28:38.017 1:28:25.929     +12.09s  (+0.23%)
+  RUS      1:28:42.547 1:28:32.400     +10.15s  (+0.19%)
+  LEC      1:28:42.936 1:28:34.842      +8.09s  (+0.15%)
+
+======================================================================================
+Summary: how the evolved strategy differs from the real ones
+======================================================================================
+* Stops: the GA chose a 2-stop race; the real top 5 ran 2-stop x5 (5 of 5 matched the GA).
+* Compounds: the GA ran S-M-M; real sequences were S-M-S x4, S-M-H x1 (starts: S x5).
+* Timing: the GA first pits on lap 20 (stops on laps 20, 43); the real top 5 first pitted on laps 17, 23, 16, 15, 24.
+* Time: in the same car and clean air, the GA plan beats the best real plan (NOR: S23 -> M24 -> S19*) by 0.44 s over 66 laps.
+* Why (Soft vs Medium): a new Soft is 0.19 s/lap quicker, but loses 0.099 vs 0.081 s per lap of age, so after about 10 laps the Medium is faster at the same age.
+* Why (Soft vs Hard): a new Soft is 0.24 s/lap quicker, but loses 0.099 vs 0.083 s per lap of age, so after about 14 laps the Hard is faster at the same age.
+* Why (Medium vs Hard): in this race's data the Medium is 0.05 s/lap quicker when new AND wears no faster (0.081 vs 0.083 s/lap), so the Hard is only useful for stints longer than anyone ran on the Medium (32 laps), where the model's cliff penalty starts.
+* Each extra stop costs 22.3 s, which is what limits the GA to 2 stop(s).
+* Caveat: the model has no traffic, safety cars or tyre management, and teams also value track position. So read the GA's advantage as an upper bound for this tyre model, not as proof that the teams got it wrong.
+
+Saved plot to output\real_race\2024_spanish_grand_prix\strategy_comparison.png

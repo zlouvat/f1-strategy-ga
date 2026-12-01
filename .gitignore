@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Downloaded race data (FastF1 / OpenF1 cache) -- re-downloaded on demand
+cache/
+
+# Everything the scripts generate; examples/ holds a saved run instead
+output/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Never commit credentials
+.env

@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pit Wall GA: F1 Strategy Optimizer</title>
+<meta name="description" content="A genetic algorithm that evolves Formula 1 tyre and pit-stop strategy, calibrated on real race data and compared with the strategies the top teams actually ran.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0b0c10;
+  --panel: #14161c;
+  --panel-2: #1b1e26;
+  --line: #2a2e38;
+  --text: #eef0f4;
+  --text-2: #a9afbc;
+  --muted: #727a8a;
+  --red: #e10600;
+  --red-soft: #ff3b30;
+  --green: #22c55e;
+  --purple: #b05cff;
+  --soft: #e8222a;
+  --medium: #f5c400;
+  --hard: #f2f2f2;
+  --radius: 10px;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --sans: "Titillium Web", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: var(--sans); font-size: 17px; line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--text); text-decoration-color: var(--red); text-underline-offset: 3px; }
+a:hover { color: var(--red-soft); }
+code, pre { font-family: var(--mono); }
+.wrap { max-width: 1160px; margin: 0 auto; padding: 0 20px; }
+
+/* ---------- top bar ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  background: rgba(11, 12, 16, 0.88); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar .wrap { display: flex; align-items: center; gap: 24px; height: 58px; }
+.brand { font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.brand .stripe { width: 28px; height: 14px; background: linear-gradient(90deg, var(--red) 0 60%, transparent 60% 70%, var(--red) 70% 100%); transform: skewX(-20deg); }
+.brand small { color: var(--muted); font-weight: 600; letter-spacing: 0.08em; }
+.topbar nav { margin-left: auto; display: flex; gap: 20px; font-weight: 600; font-size: 15px; }
+.topbar nav a { text-decoration: none; color: var(--text-2); }
+.topbar nav a:hover { color: var(--text); }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 6px;
+  background: var(--red); color: #fff !important; text-decoration: none; font-weight: 700;
+  letter-spacing: 0.02em; border: 1px solid var(--red);
+}
+.btn:hover { background: #ff1a10; }
+.btn.ghost { background: transparent; border-color: var(--line); }
+.btn.ghost:hover { border-color: var(--text-2); }
+
+/* ---------- hero ---------- */
+.hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }
+.hero::before {
+  content: ""; position: absolute; inset: 0;
+  background:
+    repeating-linear-gradient(-60deg, transparent 0 46px, rgba(255,255,255,0.025) 46px 48px),
+    radial-gradient(900px 400px at 85% -10%, rgba(225, 6, 0, 0.28), transparent 70%);
+  pointer-events: none;
+}
+.hero .wrap { position: relative; padding-top: 64px; padding-bottom: 56px; }
+.lights { display: flex; gap: 10px; margin-bottom: 28px; }
+.light { width: 30px; height: 30px; border-radius: 50%; background: #2a0b0b; border: 3px solid #1a1a1a; box-shadow: inset 0 0 6px #000; }
+.light.on { background: radial-gradient(circle at 35% 35%, #ff6a5e, var(--red) 60%); box-shadow: 0 0 18px rgba(225,6,0,0.8); }
+.eyebrow { font-family: var(--mono); color: var(--red-soft); font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; }
+h1 { font-size: clamp(36px, 6vw, 68px); line-height: 1.02; margin: 10px 0 18px; font-weight: 900; letter-spacing: -0.01em; text-transform: uppercase; font-style: italic; }
+h1 em { color: var(--red); font-style: italic; }
+.lede { max-width: 720px; color: var(--text-2); font-size: 19px; margin: 0 0 28px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 44px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; border-left: 3px solid var(--red); }
+.tile .num { font-family: var(--mono); font-size: 28px; font-weight: 600; line-height: 1.1; }
+.tile .lbl { color: var(--text-2); font-size: 14px; margin-top: 4px; }
+
+/* ---------- sections ---------- */
+section { padding: 72px 0; border-bottom: 1px solid var(--line); }
+.section-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
+.section-head .tag { font-family: var(--mono); font-size: 13px; color: var(--bg); background: var(--red); padding: 2px 8px; border-radius: 3px; font-weight: 600; }
+h2 { font-size: clamp(28px, 4vw, 40px); margin: 0; font-weight: 900; text-transform: uppercase; font-style: italic; letter-spacing: 0.01em; }
+.section-sub { color: var(--text-2); max-width: 760px; margin: 6px 0 28px; }
+h3 { font-size: 20px; margin: 0 0 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+
+/* ---------- race tabs ---------- */
+.race-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.race-tab {
+  font: inherit; font-weight: 700; color: var(--text-2); background: var(--panel); cursor: pointer;
+  border: 1px solid var(--line); border-radius: 6px; padding: 10px 16px; text-align: left;
+}
+.race-tab small { display: block; font-family: var(--mono); font-weight: 400; font-size: 12px; color: var(--muted); }
+.race-tab[aria-selected="true"] { color: var(--text); border-color: var(--red); box-shadow: inset 0 -3px 0 var(--red); }
+.race-tab:focus-visible { outline: 2px solid var(--red-soft); outline-offset: 2px; }
+
+.grid-2 { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; min-width: 0; }
+.panel-title { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+.panel-title h3 { margin: 0; }
+.panel-title .meta { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; }
+
+/* strategy chart */
+.strat { display: grid; grid-template-columns: 92px 1fr 64px; gap: 10px 12px; align-items: center; }
+.strat .who { font-weight: 700; font-size: 15px; white-space: nowrap; }
+.strat .who { min-width: 0; }
+.strat .who small { display: block; font-family: var(--mono); font-weight: 400; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.strat .who.ga { color: var(--green); }
+.bar { display: flex; height: 30px; gap: 2px; }
+.stint {
+  position: relative; height: 100%; border-radius: 4px; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 12px; font-weight: 600; color: #111; cursor: default; min-width: 0; overflow: hidden;
+  transition: filter .15s;
+}
+.stint.S { background: var(--soft); color: #fff; }
+.stint.M { background: var(--medium); }
+.stint.H { background: var(--hard); }
+.stint.used { background-image: repeating-linear-gradient(135deg, rgba(0,0,0,0.18) 0 4px, transparent 4px 9px); }
+.stint:hover { filter: brightness(1.15); }
+.delta { font-family: var(--mono); font-size: 13px; text-align: right; color: var(--text-2); white-space: nowrap; }
+.delta.best { color: var(--green); font-weight: 600; }
+.axis { grid-column: 2; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px; font-size: 13px; color: var(--text-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.legend i.S { background: var(--soft); } .legend i.M { background: var(--medium); } .legend i.H { background: var(--hard); }
+.legend i.used { background: #888 repeating-linear-gradient(135deg, rgba(0,0,0,0.35) 0 3px, transparent 3px 7px); }
+
+.tooltip {
+  position: fixed; z-index: 50; pointer-events: none; opacity: 0; transition: opacity .1s;
+  background: #000; border: 1px solid var(--line); border-left: 3px solid var(--red);
+  padding: 8px 10px; border-radius: 6px; font-family: var(--mono); font-size: 12px; color: var(--text);
+  max-width: 260px;
+}
+
+/* timing tower */
+.tower { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tower th { text-align: left; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; padding: 0 8px 8px; }
+.tower td { padding: 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+.tower td.drv { white-space: normal; min-width: 150px; }
+.tower td.num { font-family: var(--mono); text-align: right; }
+.tower th.num { text-align: right; }
+.tower .pos { font-family: var(--mono); font-weight: 600; width: 34px; }
+.tower .pos span { display: inline-block; min-width: 28px; text-align: center; background: var(--panel-2); border-radius: 3px; padding: 1px 4px; }
+.tower tr.ga td { background: rgba(34, 197, 94, 0.08); }
+.tower tr.ga .pos span { background: var(--green); color: #04130a; }
+.tower .team { color: var(--muted); font-size: 12px; }
+.pos-gap { color: var(--text-2); }
+.better { color: var(--green); } .worse { color: var(--red-soft); }
+.scroll-x { overflow-x: auto; }
+
+/* calibration cards */
+.compounds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.cmp { background: var(--panel-2); border-radius: 8px; padding: 14px; border-top: 4px solid; }
+.cmp.S { border-color: var(--soft); } .cmp.M { border-color: var(--medium); } .cmp.H { border-color: var(--hard); }
+.cmp .name { font-weight: 900; text-transform: uppercase; letter-spacing: .05em; display: flex; justify-content: space-between; }
+.cmp .src { font-family: var(--mono); font-size: 11px; color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+.cmp dl { margin: 8px 0 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; font-size: 13px; }
+.cmp dt { color: var(--text-2); } .cmp dd { margin: 0; font-family: var(--mono); text-align: right; }
+.cmp.prior { opacity: .55; }
+.kv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 12px; }
+.kv div { background: var(--panel-2); border-radius: 8px; padding: 10px 12px; }
+.kv b { display: block; font-family: var(--mono); font-size: 18px; font-weight: 600; }
+.kv span { color: var(--text-2); font-size: 12px; }
+
+.insights { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.insights li { padding-left: 22px; position: relative; color: var(--text-2); }
+.insights li::before { content: ""; position: absolute; left: 0; top: 9px; width: 12px; height: 6px; background: var(--red); transform: skewX(-20deg); }
+.insights li b { color: var(--text); }
+
+figure { margin: 18px 0 0; }
+figure img { width: 100%; height: auto; border-radius: 8px; background: #fff; display: block; }
+figcaption { color: var(--muted); font-size: 13px; margin-top: 8px; }
+
+/* ---------- pipeline ---------- */
+.sectors { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.sector { padding: 22px 20px; background: var(--panel); position: relative; border-right: 1px solid var(--line); }
+.sector:last-child { border-right: 0; }
+.sector .s-num { font-family: var(--mono); font-size: 12px; letter-spacing: .1em; color: var(--muted); }
+.sector .s-bar { height: 4px; border-radius: 2px; margin: 8px 0 14px; }
+.sector:nth-child(1) .s-bar { background: var(--soft); }
+.sector:nth-child(2) .s-bar { background: var(--medium); }
+.sector:nth-child(3) .s-bar { background: var(--purple); }
+.sector:nth-child(4) .s-bar { background: var(--green); }
+.sector p { color: var(--text-2); font-size: 15px; margin: 0 0 10px; }
+.sector code { font-size: 12px; color: var(--text); background: var(--panel-2); padding: 1px 5px; border-radius: 3px; }
+
+.ga-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+.ga-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+.ga-card p { color: var(--text-2); font-size: 15px; margin: 0; }
+.genome { display: flex; gap: 3px; margin: 10px 0; }
+.genome div { flex: var(--l); height: 26px; border-radius: 4px; font-family: var(--mono); font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; color: #111; }
+.genome .S { background: var(--soft); color: #fff; } .genome .M { background: var(--medium); } .genome .H { background: var(--hard); }
+
+.formula { font-family: var(--mono); font-size: 14px; background: #000; border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; color: var(--text); margin: 14px 0 0; }
+.formula .c { color: var(--muted); }
+
+/* ---------- run it ---------- */
+pre.term { background: #000; border: 1px solid var(--line); border-radius: 8px; padding: 16px; overflow-x: auto; font-size: 14px; line-height: 1.7; margin: 0; }
+pre.term .p { color: var(--red-soft); user-select: none; }
+pre.term .c { color: var(--muted); }
+.run-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+
+/* ---------- footer ---------- */
+footer { padding: 36px 0 56px; color: var(--muted); font-size: 14px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: space-between; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 960px) {
+  .grid-2, .run-grid { grid-template-columns: minmax(0, 1fr); }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sectors { grid-template-columns: repeat(2, 1fr); }
+  .sector:nth-child(2) { border-right: 0; }
+  .sector:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+  .ga-grid { grid-template-columns: 1fr; }
+  .kv { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 620px) {
+  body { font-size: 16px; }
+  .wrap { padding: 0 16px; }
+  .topbar nav a:not(.btn) { display: none; }
+  .tiles, .compounds, .sectors { grid-template-columns: minmax(0, 1fr); }
+  h1 { font-size: 32px; }
+  .tower .team.t-name { display: none; }
+  .sector { border-right: 0; border-bottom: 1px solid var(--line); }
+  .strat { grid-template-columns: 64px 1fr 52px; gap: 8px; }
+  .stint { font-size: 10px; }
+  .delta { font-size: 11px; }
+  section { padding: 52px 0; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .light, .stint { transition: none; } }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand"><span class="stripe" aria-hidden="true"></span>Pit Wall GA <small>f1-strategy-ga</small></div>
+    <nav>
+      <a href="#results">Results</a>
+      <a href="#how">How it works</a>
+      <a href="#run">Run it</a>
+      <a class="btn" href="https://github.com/zlouvat/f1-strategy-ga">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<!-- ======================= HERO ======================= -->
+<div class="hero">
+  <div class="wrap">
+    <div class="lights" id="lights" aria-hidden="true">
+      <div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div>
+    </div>
+    <div class="eyebrow">Genetic algorithm · real race data · Python</div>
+    <h1>Evolving <em>race strategy</em><br>on the pit wall</h1>
+    <p class="lede">
+      A genetic algorithm searches for the fastest tyre and pit-stop plan for a real Grand Prix.
+      Its race simulator is calibrated on the real lap times of every car in that race. The
+      evolved plan is then raced against the strategies the top five actually ran.
+    </p>
+    <div class="hero-actions">
+      <a class="btn" href="#results">See the results</a>
+      <a class="btn ghost" href="https://github.com/zlouvat/f1-strategy-ga">View the code</a>
+    </div>
+
+    <div class="tiles">
+      <div class="tile"><div class="num">1,061</div><div class="lbl">clean real laps used to fit the tyre model (2024 Spanish GP)</div></div>
+      <div class="tile"><div class="num">0.33 s</div><div class="lbl">typical gap between a clean real lap and the model's prediction</div></div>
+      <div class="tile"><div class="num">= optimum</div><div class="lbl">GA matches a brute-force search of every plan with up to 2 stops</div></div>
+      <div class="tile"><div class="num">0.2 s</div><div class="lbl">for the GA to evolve a full-race strategy</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= RESULTS ======================= -->
+<section id="results">
+  <div class="wrap">
+    <div class="section-head"><span class="tag">RESULTS</span><h2>GA vs the real race</h2></div>
+    <p class="section-sub">
+      Every strategy below runs in <b>the same car</b> (the race winner's fitted pace) in clean air,
+      so the comparison is between strategies, not cars, traffic or luck. Hover over a stint for details.
+    </p>
+
+    <div class="race-tabs" role="tablist" aria-label="Choose a race" id="raceTabs"></div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-title"><h3>Tyre strategies</h3><div class="meta" id="stratMeta"></div></div>
+        <div class="strat" id="stratChart"></div>
+        <div class="legend">
+          <span><i class="S"></i>Soft</span><span><i class="M"></i>Medium</span><span><i class="H"></i>Hard</span>
+          <span><i class="used"></i>used set (from qualifying)</span>
+          <span>right column: simulated time vs GA, same car</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title"><h3>Timing tower</h3><div class="meta">real result · model</div></div>
+        <div class="scroll-x">
+          <table class="tower" id="tower">
+            <thead><tr><th>Pos</th><th>Driver</th><th class="num">Real time</th><th class="num">Gap</th><th class="num" title="Real time minus the model's time for the driver's own strategy and car">Model err.</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p style="color:var(--muted);font-size:13px;margin:12px 0 0">
+          Model err. = real race time − simulated time for that driver's own strategy and car.
+          Positive means the real race was slower (traffic, tyre saving, lap-1 fights).
+        </p>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:18px">
+      <div class="panel">
+        <div class="panel-title"><h3>Calibrated from the data</h3><div class="meta" id="calMeta"></div></div>
+        <div class="compounds" id="compounds"></div>
+        <div class="kv" id="kv"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-title"><h3>Debrief</h3><div class="meta">auto-generated by the runner</div></div>
+        <ul class="insights" id="insights"></ul>
+      </div>
+    </div>
+
+    <figure>
+      <img id="racePlot" src="assets/spanish_gp_2024.png" alt="Three panels: GA fitness progress, calibrated tyre degradation lines over the real laps, and the strategy comparison chart." loading="lazy">
+      <figcaption id="plotCaption"></figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ======================= HOW IT WORKS ======================= -->
+<section id="how">
+  <div class="wrap">
+    <div class="section-head"><span class="tag">HOW IT WORKS</span><h2>One lap of the pipeline</h2></div>
+    <p class="section-sub">
+      Four modules, each with one job. The genetic algorithm never sees the data: real laps reach
+      the simulator only as calibrated parameters, and the GA only ever asks <i>"how long does this strategy take?"</i>
+    </p>
+
+    <div class="sectors">
+      <div class="sector">
+        <div class="s-num">SECTOR 1</div><div class="s-bar"></div>
+        <h3>Load</h3>
+        <p>FastF1 loads every lap of every car: lap time, compound, tyre age, pit in/out, track status.
+           Without an F1 TV sign-in it falls back to the OpenF1 API, which serves the same official timing data.</p>
+        <code>realdata/f1_data.py</code>
+      </div>
+      <div class="sector">
+        <div class="s-num">SECTOR 2</div><div class="s-bar"></div>
+        <h3>Calibrate</h3>
+        <p>Drop the laps that tell nothing about tyres (lap 1, pit laps, SC/VSC, outliers), then fit one
+           least-squares model to all the clean laps. Pit loss is measured from the real stops.</p>
+        <code>realdata/calibration.py</code>
+      </div>
+      <div class="sector">
+        <div class="s-num">SECTOR 3</div><div class="s-bar"></div>
+        <h3>Evolve</h3>
+        <p>A population of 80 strategies evolves by tournament selection, lap-cut crossover, four mutation
+           operators and elitism. A lap-by-lap simulator scores each strategy.</p>
+        <code>core/genetic_algorithm.py</code>
+      </div>
+      <div class="sector">
+        <div class="s-num">FINISH</div><div class="s-bar"></div>
+        <h3>Compare</h3>
+        <p>The real top-5 strategies are re-simulated in the same car. A model check also replays each driver's
+           real race with their own pace and compares it with their real time.</p>
+        <code>reporting/real_race_report.py</code>
+      </div>
+    </div>
+
+    <div class="formula">
+      <span class="c"># the tyre model, fitted to every clean lap of the race</span><br>
+      lap_time = base + driver[d] + offset[compound] + deg[compound] × tyre_age + k × lap_number
+    </div>
+
+    <div class="ga-grid">
+      <div class="ga-card">
+        <h3>Genotype</h3>
+        <p>A strategy is an ordered list of stints, each a compound and a length. The pit laps follow from the lengths.</p>
+        <div class="genome" aria-label="Example strategy: Soft 20 laps, Medium 23, Medium 23">
+          <div class="S" style="--l:20">S20</div><div class="M" style="--l:23">M23</div><div class="M" style="--l:23">M23</div>
+        </div>
+        <p>A <b>repair</b> step keeps every child legal: the stints sum to the race distance, each stint is
+           5 laps or longer, there are at most 3 stops, and the car uses at least 2 dry compounds.</p>
+      </div>
+      <div class="ga-card">
+        <h3>Operators</h3>
+        <p><b>Lap-cut crossover:</b> cut both parents at the same lap and swap the tails, so the race
+           distance is always preserved.<br>
+           <b>Mutation:</b> change a compound, move a pit stop ±1–5 laps, add a stop or remove one.<br>
+           <b>Selection:</b> tournaments of 3, with the best 2 strategies kept unchanged each generation (elitism).</p>
+      </div>
+      <div class="ga-card">
+        <h3>Fitness</h3>
+        <p>Total race time from a lap-by-lap simulation: base pace, compound offset, linear wear, a
+           fuel-burn effect, a measured pit loss and a standing-start penalty. Beyond the longest real stint
+           on a compound, a quadratic "cliff" penalty applies, so the GA cannot exploit untested extrapolation.
+           The search stops when the best time has not improved for 40 generations.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= RUN IT ======================= -->
+<section id="run">
+  <div class="wrap">
+    <div class="section-head"><span class="tag">RUN IT</span><h2>Lights out on your machine</h2></div>
+    <p class="section-sub">Python 3.10+. A race downloads once and is then read from the local cache.</p>
+    <div class="run-grid">
+<pre class="term"><span class="c"># install</span>
+<span class="p">$ </span>git clone https://github.com/zlouvat/f1-strategy-ga
+<span class="p">$ </span>cd f1-strategy-ga
+<span class="p">$ </span>pip install fastf1 matplotlib
+
+<span class="c"># a real race (default: 2024 Spanish GP)</span>
+<span class="p">$ </span>python run_real_race.py
+<span class="p">$ </span>python run_real_race.py --event Monza
+<span class="p">$ </span>python run_real_race.py --year 2025 --event "Spanish Grand Prix"</pre>
+<pre class="term"><span class="c"># options</span>
+<span class="p">$ </span>python run_real_race.py --driver NOR   <span class="c"># simulate a different car</span>
+<span class="p">$ </span>python run_real_race.py --exhaustive   <span class="c"># check the GA by brute force</span>
+<span class="p">$ </span>python run_real_race.py --help
+
+<span class="c"># the synthetic 10-car race with traffic</span>
+<span class="p">$ </span>python run_synthetic.py --open
+
+<span class="c"># tests</span>
+<span class="p">$ </span>python -m unittest -v</pre>
+    </div>
+    <p style="color:var(--text-2);margin-top:18px">
+      Each run writes a plot and a full text report to <code>output/real_race/&lt;year&gt;_&lt;event&gt;/</code>.
+      To use FastF1 directly you need an F1 TV sign-in. Without one, the data comes from OpenF1 automatically.
+    </p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>Pit Wall GA: a genetic-algorithm course project in Python.</div>
+    <div>Timing data via <a href="https://github.com/theOehrly/Fast-F1">FastF1</a> and <a href="https://openf1.org">OpenF1</a>.
+      An unofficial student project, not associated with Formula 1 or any team.</div>
+  </div>
+</footer>
+
+<div class="tooltip" id="tooltip" role="tooltip"></div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Results copied from the runner's report.txt (output/real_race/<race>/).
+// t = seconds; strategies use the same notation as the program: M22 = Medium for 22 laps,
+// a trailing * marks a used set.
+// ---------------------------------------------------------------------------
+const RACES = [
+  {
+    id: "esp", name: "2024 Spanish GP", circuit: "Barcelona · 66 laps", laps: 66, source: "FastF1",
+    refDriver: "VER", plot: "assets/spanish_gp_2024.png",
+    ga: { plan: "S20 M23 M23", sim: 5295.608 },
+    drivers: [
+      { pos: 1, code: "VER", name: "Max Verstappen", team: "Red Bull Racing", plan: "S17* M27 S22", real: 5300.227, sim: 5297.034, err: 3.19 },
+      { pos: 2, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "S23 M24 S19*", real: 5302.446, sim: 5296.052, err: 8.15 },
+      { pos: 3, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "S16* M27 S23*", real: 5318.017, sim: 5297.630, err: 12.09 },
+      { pos: 4, code: "RUS", name: "George Russell", team: "Mercedes", plan: "S15* M21 H30", real: 5322.547, sim: 5301.612, err: 10.15 },
+      { pos: 5, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "S24 M23 S19*", real: 5322.936, sim: 5296.284, err: 8.09 },
+    ],
+    compounds: [
+      { c: "S", name: "Soft", offset: 0.000, deg: 0.099, laps: 400, longest: 26, src: "fitted" },
+      { c: "M", name: "Medium", offset: 0.190, deg: 0.081, laps: 372, longest: 32, src: "fitted" },
+      { c: "H", name: "Hard", offset: 0.238, deg: 0.083, laps: 289, longest: 37, src: "fitted" },
+    ],
+    refCompound: "Soft",
+    kv: [["22.34 s", "pit-stop loss (42 stops)"], ["−0.061 s", "per lap: fuel + track"], ["3.52 s", "lap-1 start penalty"], ["1061 / 1310", "clean laps used"]],
+    insights: [
+      "<b>Same stop count as the teams.</b> The GA chose a 2-stop race, like all of the top five.",
+      "<b>0.44 s quicker than the best real plan</b> (Norris's S23 → M24 → S19) when both run in the same car.",
+      "<b>Why not the Hard?</b> In this race's data the Hard is slower than the Medium when new and wears no better (0.083 vs 0.081 s/lap). Only Russell ran it, and his plan is the slowest in the face-off.",
+      "<b>Softs fade fast.</b> A new Soft is 0.19 s/lap quicker than a new Medium, but after about 10 laps the Medium is faster at the same age.",
+      "<b>Caveat:</b> no traffic, safety cars or tyre management in the model. Read the gap as an upper bound, not proof that the teams got it wrong.",
+    ],
+  },
+  {
+    id: "ita", name: "2024 Italian GP", circuit: "Monza · 53 laps", laps: 53, source: "OpenF1",
+    refDriver: "LEC", plot: "assets/italian_gp_2024.png",
+    ga: { plan: "M22 H31", sim: 4477.697 },
+    drivers: [
+      { pos: 1, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "M15 H38", real: 4480.727, sim: 4481.325, err: -0.60 },
+      { pos: 2, code: "PIA", name: "Oscar Piastri", team: "McLaren", plan: "M16 H22 H15", real: 4483.391, sim: 4489.982, err: 0.20 },
+      { pos: 3, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "M14 H18 H21", real: 4486.880, sim: 4489.400, err: 4.54 },
+      { pos: 4, code: "SAI", name: "Carlos Sainz", team: "Ferrari", plan: "M19 H34", real: 4496.348, sim: 4478.619, err: 3.18 },
+      { pos: 5, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "M15 H22 H16", real: 4503.547, sim: 4489.738, err: 3.21 },
+    ],
+    compounds: [
+      { c: "S", name: "Soft", offset: -0.600, deg: 0.100, laps: 1, longest: 2, src: "prior" },
+      { c: "M", name: "Medium", offset: 0.000, deg: 0.052, laps: 223, longest: 21, src: "fitted" },
+      { c: "H", name: "Hard", offset: -0.194, deg: 0.049, laps: 648, longest: 43, src: "fitted" },
+    ],
+    refCompound: "Medium",
+    kv: [["25.56 s", "pit-stop loss (30 stops)"], ["−0.063 s", "per lap: fuel + track"], ["4.55 s", "lap-1 start penalty"], ["871 / 1009", "clean laps used"]],
+    insights: [
+      "<b>A one-stop, like the winner.</b> The GA picks M22 → H31. Leclerc won with a one-stop (M15 → H38).",
+      "<b>The two-stops cost about 12 s.</b> In the same car, the McLarens' and Hamilton's 2-stop plans are 11.7 to 12.3 s slower than the GA's plan. A 25.6 s pit loss is expensive at Monza.",
+      "<b>Hard beat Medium.</b> In this race's data the Hard was 0.19 s/lap quicker when new and wore no faster, so the GA uses the Medium only because the rules require two compounds.",
+      "<b>Softs were barely raced</b> (2 laps all race), so they are not offered to the GA. The model cannot calibrate a compound without data.",
+      "<b>Caveat:</b> no traffic, safety cars or tyre management in the model. Read the gap as an upper bound, not proof that the teams got it wrong.",
+    ],
+  },
+];
+
+// ---------------------------------------------------------------------------
+const $ = (sel) => document.querySelector(sel);
+const fmt = (s) => {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = (s % 60).toFixed(3).padStart(6, "0");
+  return `${h}:${String(m).padStart(2, "0")}:${sec}`;
+};
+const sign = (x, d = 2) => (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(d);
+const NAMES = { S: "Soft", M: "Medium", H: "Hard" };
+
+function parsePlan(plan) {
+  let lap = 0;
+  return plan.split(" ").map((tok) => {
+    const used = tok.endsWith("*");
+    const laps = parseInt(tok.slice(1), 10);
+    const stint = { c: tok[0], laps, used, from: lap + 1, to: lap + laps };
+    lap += laps;
+    return stint;
+  });
+}
+
+const tooltip = $("#tooltip");
+function showTip(e, html) {
+  tooltip.innerHTML = html;
+  tooltip.style.opacity = 1;
+  const x = Math.min(e.clientX + 14, window.innerWidth - tooltip.offsetWidth - 8);
+  tooltip.style.left = x + "px";
+  tooltip.style.top = (e.clientY + 14) + "px";
+}
+function hideTip() { tooltip.style.opacity = 0; }
+
+function barRow(label, sub, plan, laps, deltaText, isGA, best) {
+  const who = document.createElement("div");
+  who.className = "who" + (isGA ? " ga" : "");
+  who.innerHTML = `${label}<small>${sub}</small>`;
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  parsePlan(plan).forEach((s, i, all) => {
+    const el = document.createElement("div");
+    el.className = `stint ${s.c}${s.used ? " used" : ""}`;
+    el.style.flex = `${s.laps} 1 0`;
+    el.textContent = s.laps >= 6 ? `${s.c}${s.laps}` : "";
+    const pit = i < all.length - 1 ? `<br>pits at end of lap ${s.to}` : "";
+    const tip = `<b>${label}</b> · stint ${i + 1}<br>${NAMES[s.c]}${s.used ? " (used set)" : ""}<br>laps ${s.from}–${s.to} (${s.laps})${pit}`;
+    el.addEventListener("mousemove", (e) => showTip(e, tip));
+    el.addEventListener("mouseleave", hideTip);
+    bar.appendChild(el);
+  });
+  const d = document.createElement("div");
+  d.className = "delta" + (best ? " best" : "");
+  d.textContent = deltaText;
+  return [who, bar, d];
+}
+
+function render(race) {
+  // strategy chart: GA first, then the real drivers sorted by finishing position
+  const chart = $("#stratChart");
+  chart.innerHTML = "";
+  chart.append(...barRow("GA", "evolved", race.ga.plan, race.laps, "best", true, true));
+  race.drivers.forEach((d) => {
+    chart.append(...barRow(`P${d.pos} ${d.code}`, d.team, d.plan, race.laps, sign(d.sim - race.ga.sim, 2) + " s", false, false));
+  });
+  const axis = document.createElement("div");
+  axis.className = "axis";
+  const ticks = [1, Math.round(race.laps / 4), Math.round(race.laps / 2), Math.round(3 * race.laps / 4), race.laps];
+  axis.innerHTML = ticks.map((t) => `<span>L${t}</span>`).join("");
+  chart.append(document.createElement("div"), axis, document.createElement("div"));
+  $("#stratMeta").textContent = `${race.refDriver}'s car · ${race.laps} laps`;
+
+  // timing tower
+  const body = $("#tower tbody");
+  const winner = race.drivers[0].real;
+  body.innerHTML = race.drivers.map((d) => `
+    <tr>
+      <td class="pos"><span>${d.pos}</span></td>
+      <td class="drv"><b>${d.code}</b> ${d.name.split(" ").slice(-1)[0]} <span class="team t-name">${d.team}</span><br>
+          <span class="team" style="font-family:var(--mono)">${d.plan.replaceAll(" ", " → ")}</span></td>
+      <td class="num">${fmt(d.real)}</td>
+      <td class="num pos-gap">${d.pos === 1 ? "—" : "+" + (d.real - winner).toFixed(3)}</td>
+      <td class="num">${sign(d.err)} s</td>
+    </tr>`).join("") + `
+    <tr class="ga">
+      <td class="pos"><span>GA</span></td>
+      <td class="drv"><b>Evolved plan</b> <span class="team">simulated, ${race.refDriver}'s car</span><br>
+          <span class="team" style="font-family:var(--mono)">${race.ga.plan.replaceAll(" ", " → ")}</span></td>
+      <td class="num">${fmt(race.ga.sim)}</td>
+      <td class="num pos-gap">sim</td>
+      <td class="num">—</td>
+    </tr>`;
+
+  // calibration
+  $("#calMeta").textContent = `source: ${race.source} · offsets vs new ${race.refCompound}`;
+  $("#compounds").innerHTML = race.compounds.map((c) => `
+    <div class="cmp ${c.c}${c.src === "prior" ? " prior" : ""}">
+      <div class="name">${c.name}<span class="src">${c.src === "prior" ? "prior · not used" : "fitted"}</span></div>
+      <dl>
+        <dt>pace offset</dt><dd>${sign(c.offset, 3)} s</dd>
+        <dt>wear</dt><dd>${c.deg.toFixed(3)} s/lap</dd>
+        <dt>clean laps</dt><dd>${c.laps}</dd>
+        <dt>longest stint</dt><dd>${c.longest} laps</dd>
+      </dl>
+    </div>`).join("");
+  $("#kv").innerHTML = race.kv.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
+
+  $("#insights").innerHTML = race.insights.map((t) => `<li>${t}</li>`).join("");
+  $("#racePlot").src = race.plot;
+  $("#plotCaption").textContent =
+    `${race.name}, the figure the runner saves: GA fitness progress (left), the tyre model fitted to the clean laps (middle), and the strategies with their simulated time vs the GA (right).`;
+}
+
+// tabs
+const tabs = $("#raceTabs");
+RACES.forEach((race, i) => {
+  const b = document.createElement("button");
+  b.className = "race-tab";
+  b.setAttribute("role", "tab");
+  b.setAttribute("aria-selected", i === 0 ? "true" : "false");
+  b.innerHTML = `${race.name}<small>${race.circuit}</small>`;
+  b.addEventListener("click", () => {
+    tabs.querySelectorAll(".race-tab").forEach((t) => t.setAttribute("aria-selected", "false"));
+    b.setAttribute("aria-selected", "true");
+    render(race);
+  });
+  tabs.appendChild(b);
+});
+render(RACES[0]);
+
+// start lights: five on, then lights out
+(function startLights() {
+  const lights = document.querySelectorAll("#lights .light");
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  lights.forEach((l, i) => setTimeout(() => l.classList.add("on"), 400 + i * 500));
+  setTimeout(() => lights.forEach((l) => l.classList.remove("on")), 400 + 5 * 500 + 700);
+})();
+</script>
+</body>
+</html>

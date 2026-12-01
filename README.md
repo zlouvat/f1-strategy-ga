@@ -1,0 +1,454 @@
+# F1 Race-Strategy Genetic Algorithm
+
+**Project page: [zlouvat.github.io/f1-strategy-ga](https://zlouvat.github.io/f1-strategy-ga/)**
+
+A genetic algorithm (GA) that evolves a Formula 1 dry-race strategy: which tire
+compounds to use and on which laps to pit. Fitness is the total race time in a
+lap-by-lap simulation (lower is better).
+
+The project has two modes:
+
+- **Real-race mode** (`run_real_race.py`): loads a real race (default: the
+  2024 Spanish GP) and calibrates the tire model from the real lap times. It
+  then evolves a strategy and compares it with what the top 5 actually did.
+  See [Real-race mode](#real-race-mode-fastf1-data) below.
+- **Synthetic mode** (`run_synthetic.py`): a fictional 10-car Bahrain race
+  with traffic and overtaking, using hand-picked tire numbers. It needs only
+  the standard library.
+
+## Quick start
+
+Run all commands in a terminal opened in the project folder. In VS Code, use
+**Terminal → New Terminal**.
+
+**1. Install the libraries (once):**
+
+```
+pip install fastf1 matplotlib
+```
+
+**2. Run a real race:**
+
+```
+python run_real_race.py                                   # 2024 Spanish GP (default)
+python run_real_race.py --event Monza                     # another race (name or round number)
+python run_real_race.py --year 2025 --event "Spanish Grand Prix"
+python run_real_race.py --driver NOR                      # simulate Norris's car instead of the winner's
+python run_real_race.py --exhaustive                      # also check the GA against brute force
+```
+
+The results are printed to the screen and saved to
+`output/real_race/<year>_<event>/`:
+
+- `report.txt` is the full text report.
+- `strategy_comparison.png` is the plot.
+
+**3. Run the synthetic race (optional):**
+
+```
+python run_synthetic.py            # then open output/synthetic/race_report.html
+python run_synthetic.py --open     # ...or let it open the report in your browser
+```
+
+**4. Run the tests:**
+
+```
+python -m unittest -v
+```
+
+**Lost?** Add `--help` to either script to list every option, for example
+`python run_real_race.py --help`.
+
+**Data source.** If you are signed in to F1 TV (see
+[Data source and the FastF1 sign-in](#install-and-run)), races are loaded with
+FastF1. Otherwise they come from OpenF1 automatically, and the results are the
+same. A race is downloaded once and then read from `cache/`, even without
+internet.
+
+## Project structure
+
+```
+run_real_race.py          entry point: real race (FastF1 / OpenF1 data)
+run_synthetic.py          entry point: synthetic 10-car Bahrain race
+f1strategy/               the code, one sub-package per concern
+  config.py               every parameter: race, tires, GA, RealRaceSettings
+  paths.py                where output and cache files go
+  core/                   the optimisation problem and its solver
+    strategy.py             genotype (list of stints), random init, repair
+    simulator.py            lap-by-lap race simulator = fitness function
+    genetic_algorithm.py    selection, crossover, mutation, elitism, main loop
+    search.py               brute-force search to check the GA
+  realdata/               real races
+    f1_data.py              load + normalise (FastF1, OpenF1 fallback)
+    calibration.py          fit the tire model to the real laps
+  reporting/              output
+    formatting.py           time formatting, ASCII chart, log-to-file helper
+    real_race_report.py     console report, written summary, plot
+    visualize.py            interactive HTML race report (synthetic mode)
+tests/                    unit tests:  python -m unittest -v
+examples/                 a saved example run (2024 Spanish GP)
+output/                   everything the scripts generate (safe to delete)
+  real_race/<year>_<event>/   strategy_comparison.png + report.txt
+  synthetic/                  race_report.html (+ fitness_progress.png)
+cache/                    downloaded race data (safe to delete; re-downloads)
+```
+
+The scripts write only to `output/` and `cache/`, whichever folder you run
+them from.
+
+## Real-race mode (FastF1 data)
+
+### Install and run
+
+```
+pip install fastf1 matplotlib          # also installs numpy and pandas
+python run_real_race.py                # 2024 Spanish GP, simulated in the winner's car
+python run_real_race.py --event Monza  # 2024 Italian GP
+python run_real_race.py --year 2025 --event "Spanish Grand Prix" --driver NOR
+python run_real_race.py --exhaustive   # also brute-force every <=2-stop plan to check the GA
+python run_real_race.py --help
+```
+
+To change the race, pass `--year/--event`. The event can be a name or a
+round number. You can also edit `RealRaceSettings` in `f1strategy/config.py`. Choose a dry
+race: laps under the safety car or VSC are dropped automatically, but a race
+with many of them leaves little clean data.
+
+**Data source and the FastF1 sign-in.** FastF1 is the primary source. Since
+FastF1 3.10, Formula 1's timing server needs a signed-in F1 account with an
+**F1 TV subscription**. Without one, FastF1 downloads no lap times. Set
+`F1_USERNAME` and `F1_PASSWORD` to use FastF1. If they are not set, the loader
+falls back automatically to [OpenF1](https://openf1.org), which serves the
+same official timing data without an account. `--source fastf1|openf1` forces
+one source. Both are converted to the same lap table, so everything after
+loading is identical. On the 2024 Spanish GP, both sources give the same
+calibration and the same official race times. Downloads are cached in
+`cache/`, so later runs work offline.
+
+### Pipeline
+
+```
+realdata/f1_data.py  ->  realdata/calibration.py  ->  RaceConfig  ->  core/ (GA + simulator)  ->  reporting/real_race_report.py
+ load + normalise         fit the tire model           parameters      evolve a strategy          compare with the real race
+```
+
+The GA, the representation with its repair, and the simulator in `core/` are
+the same modules the synthetic mode uses. The GA never sees the data. Real
+data reaches the simulator only as calibrated parameters.
+`tests/test_calibration.py` checks the calibration on a synthetic race with
+known parameters (no internet needed).
+
+### How the tire model is calibrated from the data
+
+1. **Clean laps.** These are dropped: lap 1, in-laps and out-laps, any lap
+   that is not fully green (yellow, SC, VSC, red), the restart lap, wet
+   compounds, laps slower than 107% of the fastest, and, after a first fit,
+   residual outliers beyond 3σ.
+2. **One least-squares fit (NumPy) on all clean laps:**
+   `lap = a + driver[d] + offset[compound] + deg[compound] × tire_age + k × lap_number`.
+   - The driver terms take car speed out of the compound estimates.
+   - `k` is the combined effect of fuel burn and track grip. The two cannot be
+     separated from lap times alone.
+   - A compound with fewer than 30 clean laps is not fitted and is not offered
+     to the GA.
+3. **Pit loss** = in-lap + out-lap − 2 × the median of the driver's nearby
+   clean laps. The median is taken over all green-flag stops.
+   **Start penalty** = real lap 1 − the model's prediction, using the top
+   finishers.
+4. **Mapping into the simulator:** `wear_rate = deg`, `pace_offset = offset`,
+   `fuel_time_per_kg = −k / fuel_per_lap`, `base_lap_time = a + k(N+1)`.
+   Beyond the longest real stint on a compound, a quadratic "cliff" penalty
+   applies, so the GA cannot exploit untested extrapolation.
+
+Assumed values (priors, not measured) are listed in `RealRaceSettings`: start
+fuel, cliff rate and fallbacks. The report labels each value as
+measured or prior.
+
+### How the comparison is made fair
+
+The GA's car is the reference driver's car (default: the winner), racing in
+clean air. **Every real strategy is re-simulated in the same car**, so the
+face-off compares strategies, not cars, traffic or luck. A model check also
+simulates each driver's real strategy with *their own* fitted pace and
+compares it with their real race time.
+
+### Example output (2024 Spanish GP, FastF1 data)
+
+The full output is in `examples/spanish_gp_2024_output.txt` and the plot is
+`examples/spanish_gp_2024.png`. Every new run writes the same two files to
+`output/real_race/<year>_<event>/`.
+
+![GA vs real strategies, 2024 Spanish GP](examples/spanish_gp_2024.png)
+
+```
+Clean laps used: 1061 of 1310.   residual std 0.329 s
+  compound source    offset vs new Soft  deg s/lap  clean laps  drivers  longest stint
+  Soft     fitted                +0.000      0.099         400       20          26 laps
+  Medium   fitted                +0.190      0.081         372       19          32 laps
+  Hard     fitted                +0.238      0.083         289       13          37 laps
+  race progress k        -0.061 s/lap (fitted; fuel burn + track grip)
+  pit-stop loss          22.34 s (measured; median of 42 green-flag stops)
+  start penalty (lap 1)  3.52 s (measured)
+
+Best evolved strategy: S20 -> M23 -> M23  (2 stops, pit lap 20, 43)   1:28:15.608
+Brute force over all legal strategies with <= 2 stops: same optimum (--exhaustive)
+
+Real race (top 5)                              race time      gap
+  P1  Max Verstappen    S17* -> M27 -> S22     1:28:20.227
+  P2  Lando Norris      S23 -> M24 -> S19*     1:28:22.446   +2.219
+  P3  Lewis Hamilton    S16* -> M27 -> S23*    1:28:38.017  +17.790
+  P4  George Russell    S15* -> M21 -> H30     1:28:42.547  +22.320
+  P5  Charles Leclerc   S24 -> M23 -> S19*     1:28:42.936  +22.709      (* = used set)
+
+Strategy face-off, all in VER's car, clean air:
+  GA best                     1:28:15.608
+  NOR's  S23 -> M24 -> S19*   1:28:16.052   +0.44
+  LEC's  S24 -> M23 -> S19*   1:28:16.284   +0.68
+  VER's  S17* -> M27 -> S22   1:28:17.034   +1.43
+  HAM's  S16* -> M27 -> S23*  1:28:17.630   +2.02
+  RUS's  S15* -> M21 -> H30   1:28:21.612   +6.00
+
+Model check (own car pace): real time is 3.2-12.1 s (0.06-0.23%) slower than simulated
+```
+
+Summary from the same run: the GA agrees with the teams on a two-stop race and
+on avoiding the Hard. The Hard is slower than the Medium when new and wears no
+better in this race's data, which is why only Russell ran it. The GA's last
+stint is a second Medium where four of the top five fitted Softs. In this
+model the difference is under half a second.
+
+`--event Monza` gives a contrasting race. The GA picks a one-stop (M22 → H31)
+like winner Leclerc. The McLarens' two-stop plans come out about 12 s slower
+in the same car.
+
+The plot has three panels: GA fitness progress, the calibrated degradation
+lines over the clean laps they came from, and a broadcast-style chart of the
+strategies.
+
+## Synthetic mode
+
+### Running
+
+```
+python run_synthetic.py                    # default: 57-lap Bahrain Grand Prix
+python run_synthetic.py --exhaustive       # also brute-force all <=2-stop strategies to check the GA
+python run_synthetic.py --laps 70 --pit-loss 19 --max-stops 2
+python run_synthetic.py --grid 9           # start from P9 instead of P4
+python run_synthetic.py --no-traffic       # race alone (no rival cars)
+python run_synthetic.py --lap-table        # every lap of the best strategy
+python run_synthetic.py --plot             # also output/synthetic/fitness_progress.png (needs matplotlib)
+python run_synthetic.py --seed -1          # a different random run each time
+python run_synthetic.py --help
+```
+
+Every run writes `output/synthetic/race_report.html`. To change tire
+behaviour, edit `DEFAULT_TIRE_MODELS` in `f1strategy/config.py`.
+
+## The track: Bahrain International Circuit
+
+The default race models the Bahrain Grand Prix:
+
+- 57 laps of the 5.412 km Grand Prix layout.
+- Race lap times of about 1:32–1:36.
+- About 23 s lost per pit stop.
+- About 105 kg of fuel at the start.
+
+Bahrain's abrasive surface wears tires quickly, and the model reflects this:
+the GA chooses a two-stop strategy, which is the most common real strategy
+there. The tire-wear numbers themselves are illustrative, not official
+Pirelli data. All of these settings are in `RaceConfig` in `f1strategy/config.py`.
+
+Extra realism in the lap-time model:
+
+- **Standing start:** lap 1 is 4.5 s slower (`start_penalty`).
+- **Tire warm-up:** the out-lap on a new set is slower. Soft costs +0.4 s,
+  Medium +0.7 s and Hard +1.1 s (`TireModel.warmup_penalty`).
+- **Track evolution:** the track gets 0.012 s faster every lap as rubber
+  builds up (`track_evolution`).
+
+## Racing against other cars
+
+Our car races 9 rivals with fictional names. Each rival has its own car pace,
+a grid slot and a fixed strategy (`DEFAULT_RIVALS` in `f1strategy/config.py`). The rivals
+use a realistic mix of one- and two-stop plans.
+
+The simulator first computes every car's *clean-air* lap times. It then
+replays the race lap by lap, in track order, and applies three traffic rules
+(`TrafficConfig`):
+
+1. A car that catches the car ahead (would cross the line less than
+   `min_gap` = 0.5 s behind it) must pass it or stay behind.
+2. It passes if its pace advantage on that lap is at least
+   `overtake_threshold` (0.5 s per lap). Passing costs `overtake_cost`
+   (0.4 s). Otherwise it is stuck `min_gap` behind.
+3. A car on its in-lap is heading into the pit lane, so it never blocks anyone.
+
+Nothing else is programmed in. Undercuts (pit early, then gain time on fresh
+tires), overcuts, DRS trains and "pitting into traffic" all emerge from these
+three rules. Fitness is still our race time, but it now includes time lost in
+traffic. A strategy that is fast in clean air can therefore lose if it drops
+the car into a train of slower cars. The best strategy depends on the starting
+position: from P4 the GA picks a two-stop plan, and from P9 a one-stop plan
+that gains 5 places.
+
+Rival clean-air laps are computed once and reused. The GA also uses a fast path
+that skips per-lap records, so a full GA run takes about 1.5 s.
+`--no-traffic` switches back to the single-car race.
+
+## Interactive race report
+
+Every run of `run_synthetic.py` writes `output/synthetic/race_report.html`. It
+is a single offline file you open in a browser (`python run_synthetic.py --open`
+opens it for you). It shows:
+
+- **Race replay:** the full 10-car race on a map of the real Bahrain circuit,
+  played back from the simulator's lap times. With `--no-traffic`, the GA
+  strategy and the hand-written strategies race each other as ghost cars
+  instead. Each car takes exactly its simulated lap time to go
+  round. Within each lap it brakes for corners and accelerates on the
+  straights, using a speed profile computed from the track's curvature.
+  Each car's ring shows its current tire in the F1 colors
+  (Soft = red, Medium = yellow, Hard = white). A live leaderboard shows gaps,
+  tire age and pit stops. Play, pause, change the speed or scrub through the race.
+- **Tire strategy chart:** the F1 broadcast graphic, with one bar per strategy
+  and each stint colored by compound.
+- **Positions, lap by lap:** the classic F1 lap chart. Dots in the new tire's
+  color mark pit stops, so undercuts are easy to spot.
+- **Lap times:** the selected car's laps. A line shows its clean-air pace, and
+  a dot sits above the line on any lap where it lost time in traffic. You can
+  also see tire degradation, the standing start, and the car speeding up as
+  fuel burns off.
+- **Gap to your car:** a race-history chart of every car's time gained or lost
+  against yours on every lap.
+- **How the GA found it:** a convergence chart, plus the best strategy at each
+  generation where the GA improved.
+
+Click any strategy to highlight it in the charts. Hover over a chart for exact
+values. A lap-by-lap table is at the bottom.
+
+The circuit outline comes from GPS centre-line data in
+[bacinger/f1-circuits](https://github.com/bacinger/f1-circuits)
+(© 2019-2025 Tomislav Bacinger, MIT License). It is stored in `BAHRAIN_LONLAT`
+in `f1strategy/reporting/visualize.py`. The map is rotated so the main straight runs along the
+bottom. Corner numbers T1–T15 are placed at approximate apexes.
+
+## Design summary
+
+**Genotype:** an ordered list of `Stint(compound, laps)`, for example `M21 -> S18 -> S18`.
+The pit laps are implied by the cumulative stint lengths. Strategies with
+different numbers of stops are just lists of different lengths.
+
+**Constraints:** the stint lengths must sum to the race distance, every stint
+must be between `min_stint` and `max_stint` laps, there can be at most
+`max_pit_stops` stops, and at least two different compounds must be used.
+Operators may break these rules. `repair()` then makes the smallest fix it can:
+it merges stints that are too short, merges or splits stints to get a legal
+count, and rebalances lengths to the exact distance.
+
+**Simulator (per lap):** the clean-air lap time is the sum of:
+- the base lap time, plus the car's pace offset (for rivals)
+- the compound's pace offset
+- accumulated wear
+- a quadratic "cliff" penalty once the tire is past its life
+- `fuel_kg × 0.03 s`
+- the standing-start penalty (lap 1) and the tire warm-up penalty (out-laps)
+- minus track evolution
+- the pit loss, on in-laps only
+
+The traffic rules (see *Racing against other cars*) then add any time lost
+behind other cars.
+
+Wear builds up faster while the car is heavy with fuel. Softs are fastest when
+new, but they wear the most and hit the cliff earliest. All modelling
+assumptions are documented at the top of `f1strategy/config.py`.
+
+**GA:**
+- **Selection:** tournament selection, size 3.
+- **Elitism:** the best 2 strategies pass unchanged to the next generation.
+- **Lap-cut crossover:** both parents are cut at the same race lap and their
+  tails are swapped. A child is "parent A's plan up to lap c, then parent B's
+  plan." Because the cut is measured in laps, the children always cover the
+  exact race distance.
+- **Mutation:** one of four operators. It can change a compound, shift a pit
+  stop by ±1–5 laps, add a stop, or remove a stop. The child is repaired
+  afterwards.
+- **Fitness caching:** the simulator is deterministic, so each strategy is
+  simulated only once and its time is cached.
+- **Stopping:** after a maximum number of generations, or after `patience`
+  generations without improvement (a plateau).
+
+## Example output (`python run_synthetic.py --exhaustive`)
+
+```
+  gen         best         mean  unique  best strategy
+    0  1:30:26.172  1:32:59.574      72  H38 -> S19  (1 stop, pit lap 38)
+    2  1:30:25.004  1:30:47.323      79  M23 -> S15 -> S19  (2 stops, pit lap 23, 38)
+    3  1:30:23.699  1:30:51.873      77  M23 -> S17 -> S17  (2 stops, pit lap 23, 40)
+    9  1:30:22.279  1:30:48.832      74  M21 -> S18 -> S18  (2 stops, pit lap 21, 39)
+   ...
+-- stopping: no improvement for 40 generations --
+
+Finished after 49 generations (plateau), 2341 race simulations, 1.45 s.
+
+Best strategy: M21 -> S18 -> S18  (2 stops, pit lap 21, 39)
+Race time:     1:30:22.279  (5422.279 s)
+Result:        P3 of 10 (started P4), 2.1 s lost in traffic, 5 on-track passes
+
+stint  tire    laps   lap range   stint time   avg lap     first      last   traffic
+    1  Medium    21        1-21     2036.268    95.870   100.213    95.714     0.15s
+    2  Soft      18       22-39     1715.190    94.011    93.946    94.469     0.40s
+    3  Soft      18       40-57     1670.071    92.782    92.731    93.093     1.60s
+(pit stops: 2 x 23.0 s included in stint times; lap 1 includes the standing start)
+
+Classification (Bahrain International Circuit, 57 laps):
+  pos car        grid    pace  strategy                    time / gap
+  P1  Aurora       P1   -0.35  S17 H22 S18                1:30:04.705
+  P2  Cobalt       P3   -0.10  M21 S18 S18                    +11.702
+  P3  You (GA)     P4   +0.00  M21 S18 S18                    +17.574  <--
+  P4  Bolt         P2   -0.20  S16 H19 H22                    +21.575
+  P5  Ember        P6   +0.15  S19 M19 M19                    +36.776
+  P6  Falcon       P7   +0.25  S19 H38                        +40.732
+  P7  Dune         P5   +0.05  M26 H31                        +41.232
+  P8  Granite      P8   +0.40  S17 M20 S20                    +44.542
+  P9  Halo         P9   +0.55  H35 S22                        +58.016
+  P10 Ion         P10   +0.70  M17 H23 S17                    +68.064
+
+Comparison with hand-written strategies (same car, same rivals):
+  1-stop Medium-Hard            1:30:28.611  P4   (+ 6.333 s vs GA)
+  1-stop Soft-Hard              1:30:30.824  P4   (+ 8.545 s vs GA)
+  2-stop Soft-Medium-Medium     1:30:32.081  P4   (+ 9.802 s vs GA)
+  2-stop Soft-Hard-Soft         1:30:31.598  P4   (+ 9.319 s vs GA)
+
+Exhaustive search over 22692 strategies with <= 2 stops (13.2 s):
+  best: M21 -> S18 -> S18  (2 stops, pit lap 21, 39)  1:30:22.279
+  -> GA matched it
+```
+
+(The progress log is trimmed, and the ASCII chart is left out.)
+
+The GA's strategy has a clear logic. The heavy early-race car starts on
+Mediums, which tolerate the extra wear. Once the fuel has burned off, the car
+switches to Softs, which are fast but short-lived. Our car is 0.20 s per lap
+slower than Bolt but still beats it, because Bolt's Soft–Hard–Hard plan keeps
+it on the slower Hard tires for most of the race.
+
+## Things to try / extensions
+
+- Change the starting position (`--grid 1`, `--grid 9`) and watch the best
+  strategy change: from the back, a one-stop that avoids traffic wins.
+- Change `pit_loss` (`--pit-loss 26`). At about 26 s or more, a one-stop
+  strategy wins.
+- Make overtaking harder (`overtake_threshold = 0.8`, a Monaco-style track) or
+  easier, and see how much more track position matters.
+- Co-evolution: let the rivals evolve their strategies too, instead of
+  keeping them fixed.
+- Run with `--no-fuel`. Stint order then barely matters.
+- Run several seeds. The GA usually finds the brute-force optimum, but it can
+  stop in a near-optimal local optimum. In one test (70 laps, no fuel, 30 s
+  pit loss) it finished 0.02 s off the optimum. More generations, a higher
+  `patience` or a larger population usually fix this.
+- Make fuel load a gene, or add safety cars or rain.
+
+---
+
+An unofficial student project, not associated with Formula 1 or any team. Timing data via [FastF1](https://github.com/theOehrly/Fast-F1) and [OpenF1](https://openf1.org).
