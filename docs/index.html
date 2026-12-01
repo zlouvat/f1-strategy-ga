@@ -215,9 +215,62 @@ pre.term .c { color: var(--muted); }
 footer { padding: 36px 0 56px; color: var(--muted); font-size: 14px; }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: space-between; }
 
+/* ---------- strategy lab ---------- */
+.lab-note { color: var(--text-2); font-size: 14px; margin: 0 0 16px; }
+.lab-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
+.lapbar { position: relative; height: 46px; margin: 34px 0 6px; user-select: none; touch-action: none; }
+.lapseg { position: absolute; top: 0; bottom: 0; border-radius: 4px; display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 12px; font-weight: 600; border-right: 2px solid var(--panel); }
+.lapseg.S { background: var(--soft); color: #fff; } .lapseg.M { background: var(--medium); color: #111; } .lapseg.H { background: var(--hard); color: #111; }
+.lapseg.used { background-image: repeating-linear-gradient(135deg, rgba(0,0,0,0.18) 0 4px, transparent 4px 9px); }
+.handle { position: absolute; top: -8px; bottom: -8px; width: 22px; margin-left: -11px; cursor: ew-resize; z-index: 2;
+  display: flex; justify-content: center; touch-action: none; outline: none; }
+.handle::before { content: ""; width: 6px; border-radius: 3px; background: var(--text); box-shadow: 0 0 0 2px var(--bg); }
+.handle:hover::before, .handle.dragging::before, .handle:focus-visible::before { background: var(--red-soft); }
+.handle .tag { position: absolute; top: -20px; font-family: var(--mono); font-size: 11px; color: var(--text-2); white-space: nowrap; }
+.lab-axis { display: flex; margin-bottom: 8px; }
+.stints { margin-top: 6px; }
+.stint-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.stint-name { font-weight: 700; font-size: 14px; }
+.stint-laps { color: var(--text-2); font-family: var(--mono); font-size: 12px; }
+.cgroup { display: flex; gap: 4px; }
+.cbtn { font: inherit; font-family: var(--mono); font-weight: 600; width: 32px; height: 30px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text-2); cursor: pointer; }
+.cbtn[aria-pressed="true"].S { background: var(--soft); border-color: var(--soft); color: #fff; }
+.cbtn[aria-pressed="true"].M { background: var(--medium); border-color: var(--medium); color: #111; }
+.cbtn[aria-pressed="true"].H { background: var(--hard); border-color: var(--hard); color: #111; }
+.cbtn:disabled { opacity: 0.3; cursor: not-allowed; }
+.lab-btn { font: inherit; font-weight: 600; font-size: 14px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text); cursor: pointer; }
+.lab-btn:hover:not(:disabled) { border-color: var(--text-2); }
+.lab-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.lab-btn.primary { background: var(--red); border-color: var(--red); color: #fff; }
+.lab-btn.small { padding: 2px 9px; font-size: 16px; line-height: 1.4; }
+.lab-btn:focus-visible, .cbtn:focus-visible { outline: 2px solid var(--red-soft); outline-offset: 2px; }
+select.lab-btn { max-width: 100%; min-width: 0; }
+.builder-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.violations { color: var(--red-soft); font-size: 14px; margin-top: 12px; }
+.result-head { display: flex; align-items: center; gap: 16px; }
+.pos-badge { font-family: var(--mono); font-weight: 600; font-size: 24px; background: var(--red); color: #fff; border-radius: 8px; padding: 8px 14px; }
+.result-time { font-family: var(--mono); font-size: 30px; font-weight: 600; line-height: 1.1; }
+.result-delta { color: var(--text-2); font-size: 14px; margin-top: 2px; }
+.lab-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 14px 0; }
+.lab-board tr.you td { background: rgba(255, 59, 48, 0.08); }
+.lab-board tr.ga td { background: rgba(34, 197, 94, 0.08); }
+.chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.evo-controls { display: flex; align-items: center; gap: 12px; margin: 10px 0 6px; }
+.evo-controls input[type=range] { flex: 1; }
+input[type=range] { accent-color: var(--red); width: 100%; }
+.controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin-bottom: 12px; }
+.controls label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
+.controls b { color: var(--text); font-family: var(--mono); }
+.lab-btn.seed { width: 100%; font-family: var(--mono); }
+.bar.mini { height: 24px; margin-top: 8px; display: flex; gap: 2px; }
+.plan-text { font-family: var(--mono); font-size: 12px; color: var(--text-2); margin-top: 4px; }
+
 /* ---------- responsive ---------- */
 @media (max-width: 960px) {
-  .grid-2, .run-grid { grid-template-columns: minmax(0, 1fr); }
+  .grid-2, .run-grid, .lab-grid { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sectors { grid-template-columns: repeat(2, 1fr); }
   .sector:nth-child(2) { border-right: 0; }
@@ -236,6 +289,10 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
   .strat { grid-template-columns: 64px 1fr 52px; gap: 8px; }
   .stint { font-size: 10px; }
   .delta { font-size: 11px; }
+  .stint-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .stint-laps { grid-column: 1 / -1; grid-row: 2; }
+  .controls { grid-template-columns: minmax(0, 1fr); }
+  .result-time { font-size: 24px; }
   section { padding: 52px 0; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .light, .stint { transition: none; } }
@@ -248,6 +305,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
     <div class="brand"><span class="stripe" aria-hidden="true"></span>Pit Wall GA <small>f1-strategy-ga</small></div>
     <nav>
       <a href="#results">Results</a>
+      <a href="#lab">Lab</a>
       <a href="#how">How it works</a>
       <a href="#run">Run it</a>
       <a class="btn" href="https://github.com/zlouvat/f1-strategy-ga">GitHub</a>
@@ -272,6 +330,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
     </p>
     <div class="hero-actions">
       <a class="btn" href="#results">See the results</a>
+      <a class="btn ghost" href="#lab">Try the Strategy Lab</a>
       <a class="btn ghost" href="https://github.com/zlouvat/f1-strategy-ga">View the code</a>
     </div>
 
@@ -338,6 +397,84 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
       <img id="racePlot" src="assets/spanish_gp_2024.png" alt="Three panels: GA fitness progress, calibrated tyre degradation lines over the real laps, and the strategy comparison chart." loading="lazy">
       <figcaption id="plotCaption"></figcaption>
     </figure>
+  </div>
+</section>
+
+<!-- ======================= STRATEGY LAB ======================= -->
+<section id="lab">
+  <div class="wrap">
+    <div class="section-head"><span class="tag">LAB</span><h2>Your turn on the pit wall</h2></div>
+    <p class="section-sub">
+      Build your own strategy and race it against the real field, watch the GA evolve, or run the GA yourself.
+      Everything here runs the same calibrated model as the Python program, in your browser: a test checks
+      that both give identical race times.
+    </p>
+    <div class="race-tabs" role="tablist" aria-label="Choose a race for the lab" id="labRaces"></div>
+    <p class="lab-note" id="labCarNote">Loading the race model…</p>
+
+    <div class="lab-grid">
+      <div class="panel">
+        <div class="panel-title"><h3>Build your strategy</h3><div class="meta">drag a pit stop · pick a compound</div></div>
+        <div class="lapbar" id="lapBar" aria-label="Your strategy: drag the white markers to move pit stops"></div>
+        <div class="axis lab-axis" id="lapAxis"></div>
+        <div class="stints" id="stintList"></div>
+        <div class="builder-actions">
+          <button class="lab-btn" id="addStop">+ Add a pit stop</button>
+          <select class="lab-btn" id="labLoad" aria-label="Load a strategy"></select>
+        </div>
+        <div class="violations" id="violations" role="status"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title"><h3>Race result</h3><div class="meta">same car, same field</div></div>
+        <div class="result-head">
+          <div class="pos-badge" id="resPos">P–</div>
+          <div><div class="result-time" id="resTime">–</div><div class="result-delta" id="resDelta"></div></div>
+        </div>
+        <div class="kv lab-kv">
+          <div><b id="resTraffic">–</b><span>lost in traffic</span></div>
+          <div><b id="resStops">–</b><span>pit stops</span></div>
+        </div>
+        <div class="scroll-x">
+          <table class="tower lab-board" id="labBoard">
+            <thead><tr><th>Who</th><th>Strategy</th><th class="num">Finish</th><th class="num">vs GA</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:18px">
+      <div class="panel-title"><h3>Race position, lap by lap</h3><div class="meta">your car vs the GA's plan · dashed red = your stops</div></div>
+      <svg class="chart-svg" id="posChart" role="img" aria-label="Race position by lap for your strategy and the GA's plan"></svg>
+    </div>
+
+    <div class="lab-grid" style="margin-top:18px">
+      <div class="panel">
+        <div class="panel-title"><h3>Watch the GA evolve</h3><div class="meta" id="evoMeta"></div></div>
+        <svg class="chart-svg" id="evoChart" role="img" aria-label="Best and mean race time per generation of the recorded GA run"></svg>
+        <div class="evo-controls">
+          <button class="lab-btn primary" id="evoPlay">▶ Play</button>
+          <input type="range" id="evoGen" min="0" max="1" value="0" aria-label="Generation">
+        </div>
+        <div class="lab-note" id="evoLabel"></div>
+        <div id="evoPlan"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title"><h3>Run the GA yourself</h3><div class="meta">plan only, in your browser</div></div>
+        <div class="controls">
+          <label>Population <b id="ctlPopVal"></b><input type="range" id="ctlPop" min="10" max="200" step="10" value="80"></label>
+          <label>Mutation rate <b id="ctlMutVal"></b><input type="range" id="ctlMut" min="0" max="1" step="0.05" value="0.5"></label>
+          <label>Tournament size <b id="ctlTourVal"></b><input type="range" id="ctlTour" min="2" max="8" step="1" value="3"></label>
+          <label>Random seed <input type="number" id="ctlSeed" min="0" value="7" class="lab-btn seed"></label>
+        </div>
+        <button class="lab-btn primary" id="liveRun">Run</button>
+        <svg class="chart-svg" id="liveChart" role="img" aria-label="Your GA run compared with the recorded Python run"></svg>
+        <div class="lab-note" id="liveStatus"></div>
+        <div id="livePlan"></div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -462,6 +599,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: 
 </footer>
 
 <div class="tooltip" id="tooltip" role="tooltip"></div>
+<script type="module" src="lab/lab.js"></script>
 
 <script>
 // ---------------------------------------------------------------------------

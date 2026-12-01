@@ -67,11 +67,12 @@ from f1strategy.config import GAConfig, RealRaceSettings
 from f1strategy.core.genetic_algorithm import GeneticAlgorithm
 from f1strategy.core.search import exhaustive_search
 from f1strategy.core.strategy import describe
-from f1strategy.paths import display_path, real_race_output_dir
+from f1strategy.paths import WEB_DATA_DIR, display_path, real_race_output_dir, slugify
 from f1strategy.realdata.calibration import CalibrationError, calibrate, tyre_inventory
 from f1strategy.realdata.f1_data import DataLoadError, load_race
 from f1strategy.realdata.field import calibrate_field
 from f1strategy.reporting.formatting import Tee, fmt_time
+from f1strategy.reporting.web_export import export_race
 from f1strategy.reporting.real_race_report import (
     compare_with_real,
     print_calibration,
@@ -119,6 +120,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--output-dir", default=None,
                    help="where to save the plot and report.txt (default: output/real_race/<year>_<event>/)")
     p.add_argument("--no-plot", action="store_true")
+    p.add_argument("--export-web", action="store_true",
+                   help="also write docs/data/<year>_<event>.json for the project page's Strategy Lab")
     p.add_argument("--show", action="store_true", help="also open the plot window")
     p.add_argument("--quiet", action="store_true", help="no per-generation output")
     return p.parse_args()
@@ -233,6 +236,13 @@ def run_pipeline(args: argparse.Namespace, settings: RealRaceSettings, data, out
 
     if not args.no_plot:
         save_plot(result, ours, cal, race_cfg, rows, data, out_dir / "strategy_comparison.png", show=args.show)
+    if args.export_web:
+        path = export_race(WEB_DATA_DIR / f"{data.year}_{slugify(data.event_name)}.json", data, cal,
+                           race_cfg, result, ours, rows, field,
+                           ga_settings={"population_size": ga_cfg.population_size,
+                                        "tournament_size": ga_cfg.tournament_size,
+                                        "elitism": ga_cfg.elitism, "seed": ga_cfg.seed})
+        print(f"Saved the Strategy Lab data to {display_path(path)}")
     return 0
 
 

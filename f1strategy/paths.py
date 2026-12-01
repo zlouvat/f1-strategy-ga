@@ -19,6 +19,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 SYNTHETIC_OUTPUT_DIR = OUTPUT_DIR / "synthetic"
 REAL_RACE_OUTPUT_DIR = OUTPUT_DIR / "real_race"
 CACHE_DIR = PROJECT_ROOT / "cache"
+WEB_DATA_DIR = PROJECT_ROOT / "docs" / "data"   # Strategy Lab data for the project page
 
 
 def slugify(text: str) -> str:

@@ -86,7 +86,14 @@ f1strategy/               the code, one sub-package per concern
     formatting.py           time formatting, ASCII chart, log-to-file helper
     real_race_report.py     console report, written summary, plot
     visualize.py            interactive HTML race report (synthetic mode)
+    web_export.py           the calibrated model as JSON for the Strategy Lab
 tests/                    unit tests:  python -m unittest -v
+docs/                     the project page (GitHub Pages)
+  index.html                the page
+  lab/sim.js                JavaScript port of the simulator, repair and GA
+  lab/lab.js                the interactive Strategy Lab
+  lab/test_parity.mjs       checks the JS port against Python:  node docs/lab/test_parity.mjs
+  data/                     one JSON per race, from run_real_race.py --export-web
 examples/                 a saved example run (2024 Spanish GP)
 output/                   everything the scripts generate (safe to delete)
   real_race/<year>_<event>/   strategy_comparison.png + report.txt
@@ -95,7 +102,42 @@ cache/                    downloaded race data (safe to delete; re-downloads)
 ```
 
 The scripts write only to `output/` and `cache/`, whichever folder you run
-them from.
+them from. The one exception is `--export-web`, which writes the Strategy Lab
+data into `docs/data/`.
+
+## The Strategy Lab (interactive project page)
+
+The project page has a **Strategy Lab** where visitors can:
+
+- **build a strategy**: drag the pit stops along a lap bar, pick compounds, and
+  see the race time, finishing position, traffic loss and lap-by-lap position
+  against the real field, ranked against the GA's plan and the real top five;
+- **watch the GA evolve**: replay the recorded Python run, generation by
+  generation;
+- **run the GA themselves**: set the population, mutation rate, tournament size
+  and seed, and watch it converge live in the browser.
+
+It runs the real calibrated model in the browser. `docs/lab/sim.js` is a line-for-line
+JavaScript port of the simulator, tyre-set rules, repair and GA, and
+`node docs/lab/test_parity.mjs` checks that it gives exactly the same race
+times as Python (40 random plans + the real plans per race; currently identical
+to the last digit). The in-browser GA evolves the plan only, not the reactive
+pit rules.
+
+To add a race to the Lab or refresh it after changing the model:
+
+```
+python run_real_race.py --event Monza --export-web   # writes docs/data/2024_italian_grand_prix.json
+node docs/lab/test_parity.mjs                         # JS and Python agree?
+```
+
+then add the file name to the `RACES` list at the top of `docs/lab/lab.js`.
+To preview the page locally, serve the folder (the Lab loads its data with
+`fetch`, which does not work from a `file://` page):
+
+```
+python -m http.server 8000 --directory docs        # then open http://localhost:8000
+```
 
 ## Real-race mode (FastF1 data)
 
