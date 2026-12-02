@@ -215,6 +215,14 @@ pre.term .c { color: var(--muted); }
 footer { padding: 36px 0 56px; color: var(--muted); font-size: 14px; }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 30px; justify-content: space-between; }
 
+/* ---------- replay videos ---------- */
+.replay-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.replay-card { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.replay-card video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #000; }
+.replay-card figcaption { padding: 12px 16px; font-size: 14px; color: var(--text-2); }
+.replay-card figcaption b { color: var(--text); }
+@media (max-width: 960px) { .replay-grid { grid-template-columns: minmax(0, 1fr); } }
+
 /* ---------- strategy lab ---------- */
 .lab-note { color: var(--text-2); font-size: 14px; margin: 0 0 16px; }
 .lab-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
@@ -305,6 +313,7 @@ input[type=range] { accent-color: var(--red); width: 100%; }
     <div class="brand"><span class="stripe" aria-hidden="true"></span>Pit Wall GA <small>f1-strategy-ga</small></div>
     <nav>
       <a href="#results">Results</a>
+      <a href="#replay">Replay</a>
       <a href="#lab">Lab</a>
       <a href="#how">How it works</a>
       <a href="#run">Run it</a>
@@ -397,6 +406,34 @@ input[type=range] { accent-color: var(--red); width: 100%; }
       <img id="racePlot" src="assets/spanish_gp_2024.png" alt="Three panels: GA fitness progress, calibrated tyre degradation lines over the real laps, and the strategy comparison chart." loading="lazy">
       <figcaption id="plotCaption"></figcaption>
     </figure>
+  </div>
+</section>
+
+<!-- ======================= REPLAY ======================= -->
+<section id="replay">
+  <div class="wrap">
+    <div class="section-head"><span class="tag">REPLAY</span><h2>The GA ghost in the real race</h2></div>
+    <p class="section-sub">
+      The real race, replayed in 3D from real timing data, with the GA's plan running as a green ghost car in the
+      winner's car. The track is built from real position data, elevation included. The ghost's lap times come
+      from the calibrated simulation, so read small gaps with care.
+    </p>
+    <div class="replay-grid">
+      <figure class="replay-card">
+        <video controls preload="none" playsinline poster="replay/video/2024_spanish_grand_prix.jpg">
+          <source src="replay/video/2024_spanish_grand_prix.mp4" type="video/mp4">
+        </video>
+        <figcaption><b>2024 Spanish GP</b> · GA ghost in Verstappen's car · 3 min
+          · <a href="replay/?race=2024_spanish_grand_prix">open the interactive 3D replay</a></figcaption>
+      </figure>
+      <figure class="replay-card">
+        <video controls preload="none" playsinline poster="replay/video/2024_italian_grand_prix.jpg">
+          <source src="replay/video/2024_italian_grand_prix.mp4" type="video/mp4">
+        </video>
+        <figcaption><b>2024 Italian GP</b> · GA ghost in Leclerc's car · 3 min
+          · <a href="replay/?race=2024_italian_grand_prix">open the interactive 3D replay</a></figcaption>
+      </figure>
+    </div>
   </div>
 </section>
 

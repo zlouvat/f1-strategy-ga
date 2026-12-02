@@ -67,11 +67,12 @@ from f1strategy.config import GAConfig, RealRaceSettings
 from f1strategy.core.genetic_algorithm import GeneticAlgorithm
 from f1strategy.core.search import exhaustive_search
 from f1strategy.core.strategy import describe
-from f1strategy.paths import WEB_DATA_DIR, display_path, real_race_output_dir, slugify
+from f1strategy.paths import REPLAY_DATA_DIR, WEB_DATA_DIR, display_path, real_race_output_dir, slugify
 from f1strategy.realdata.calibration import CalibrationError, calibrate, tyre_inventory
 from f1strategy.realdata.f1_data import DataLoadError, load_race
 from f1strategy.realdata.field import calibrate_field
 from f1strategy.reporting.formatting import Tee, fmt_time
+from f1strategy.reporting.replay_export import export_replay
 from f1strategy.reporting.web_export import export_race
 from f1strategy.reporting.real_race_report import (
     compare_with_real,
@@ -122,6 +123,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-plot", action="store_true")
     p.add_argument("--export-web", action="store_true",
                    help="also write docs/data/<year>_<event>.json for the project page's Strategy Lab")
+    p.add_argument("--export-replay", action="store_true",
+                   help="also write docs/replay/data/<year>_<event>.json for the 3D race replay")
     p.add_argument("--show", action="store_true", help="also open the plot window")
     p.add_argument("--quiet", action="store_true", help="no per-generation output")
     return p.parse_args()
@@ -243,6 +246,13 @@ def run_pipeline(args: argparse.Namespace, settings: RealRaceSettings, data, out
                                         "tournament_size": ga_cfg.tournament_size,
                                         "elitism": ga_cfg.elitism, "seed": ga_cfg.seed})
         print(f"Saved the Strategy Lab data to {display_path(path)}")
+    if args.export_replay:
+        try:
+            path = export_replay(REPLAY_DATA_DIR / f"{data.year}_{slugify(data.event_name)}.json",
+                                 settings, data, cal, race_cfg, result, ours)
+            print(f"Saved the 3D replay data to {display_path(path)}")
+        except (ValueError, DataLoadError) as exc:
+            print(f"note: no 3D replay data ({exc})")
     return 0
 
 

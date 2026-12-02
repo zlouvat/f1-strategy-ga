@@ -10,6 +10,9 @@ cache/
 # Everything the scripts generate; examples/ holds a saved run instead
 output/
 
+# Node dependencies of the video recorder (npm install recreates them)
+node_modules/
+
 # Editors / OS
 .vscode/
 .idea/

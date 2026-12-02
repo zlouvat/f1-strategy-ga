@@ -432,7 +432,9 @@ OPENF1_SESSION_NAMES = {"R": "Race", "RACE": "Race", "S": "Sprint", "SPRINT": "S
 def _openf1_get(endpoint: str, params: dict[str, Any], cache_dir: Path) -> list[dict]:
     """GET one OpenF1 endpoint, with a JSON file cache and polite retries."""
     key = "_".join(f"{k}={v}" for k, v in sorted(params.items()))
-    cache_file = cache_dir / "openf1" / f"{endpoint}_{key}.json".replace(" ", "-")
+    # Windows forbids < > : and friends in file names (date filters contain them).
+    safe = "".join(ch if ch.isalnum() or ch in "_=.-" else "_" for ch in f"{endpoint}_{key}")
+    cache_file = cache_dir / "openf1" / f"{safe}.json"
     if cache_file.exists():
         return json.loads(cache_file.read_text(encoding="utf-8"))
 

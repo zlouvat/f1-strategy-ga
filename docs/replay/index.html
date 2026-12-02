@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Race Replay: GA Ghost</title>
+<meta name="description" content="3D replay of a real Grand Prix with the genetic algorithm's strategy as a ghost car.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<style>
+:root {
+  --bg: #07080b; --ink: #f4f5f8; --ink-2: #b9bfcc; --muted: #7d8494;
+  --red: #e10600; --green: #2ee67a; --panel: rgba(12, 14, 20, 0.86); --line: rgba(255, 255, 255, 0.10);
+  --soft: #ff3a3a; --medium: #ffd400; --hard: #f2f2f2;
+  --sans: "Titillium Web", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+:root[data-theme="light"] { --bg: #07080b; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --bg: #07080b; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); overflow: hidden; }
+#stage { position: fixed; inset: 0; }
+#stage canvas { display: block; width: 100%; height: 100%; }
+body.record #stage { width: 1280px; height: 720px; inset: 0 auto auto 0; }
+body.record * { transition: none !important; }   /* frames must depend only on the video time */
+
+/* ---------- broadcast overlay (scales with the stage) ---------- */
+#overlay { position: absolute; inset: 0; pointer-events: none; font-size: clamp(11px, 1.25vw, 16px); }
+body.record #overlay { font-size: 16px; }
+.brand { position: absolute; top: 1.2em; left: 1.4em; display: flex; align-items: center; gap: 0.6em; font-weight: 900;
+  letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.95em; }
+.brand .stripe { width: 2em; height: 0.9em; transform: skewX(-20deg); background: linear-gradient(90deg, var(--red) 0 60%, transparent 60% 70%, var(--red) 70%); }
+.brand small { color: var(--ink-2); font-weight: 600; letter-spacing: 0.04em; }
+
+.tower { position: absolute; top: 3.6em; left: 1.4em; width: 15.5em; background: var(--panel); border-radius: 0.5em; overflow: hidden;
+  box-shadow: 0 0.4em 1.6em rgba(0,0,0,0.45); backdrop-filter: blur(4px); }
+.tower-head { display: flex; justify-content: space-between; align-items: baseline; padding: 0.55em 0.8em; background: var(--red);
+  font-weight: 900; text-transform: uppercase; letter-spacing: 0.05em; }
+.tower-head .lap { font-family: var(--mono); font-weight: 700; font-size: 0.95em; }
+.tower-rows { position: relative; }
+.trow { position: absolute; left: 0; right: 0; height: 1.72em; display: grid; grid-template-columns: 1.9em 0.32em 3.2em 1fr 1.6em;
+  align-items: center; gap: 0.45em; padding: 0 0.6em; font-size: 0.92em; transition: transform 0.35s ease; }
+.trow:nth-child(odd) { background: rgba(255,255,255,0.025); }
+.trow .p { font-family: var(--mono); font-weight: 700; text-align: right; color: var(--ink-2); }
+.trow .bar { height: 1.1em; border-radius: 1px; }
+.trow .code { font-weight: 700; letter-spacing: 0.03em; }
+.trow .gap { font-family: var(--mono); font-size: 0.86em; color: var(--ink-2); text-align: right; white-space: nowrap; }
+.trow .tyre { width: 1.25em; height: 1.25em; border-radius: 50%; border: 0.18em solid; display: grid; place-items: center;
+  font-family: var(--mono); font-size: 0.62em; font-weight: 700; justify-self: end; }
+.tyre.S { border-color: var(--soft); color: var(--soft); } .tyre.M { border-color: var(--medium); color: var(--medium); }
+.tyre.H { border-color: var(--hard); color: var(--hard); } .tyre.U, .tyre.I, .tyre.W { border-color: var(--muted); color: var(--muted); }
+.trow.ghost { background: rgba(46, 230, 122, 0.16) !important; box-shadow: inset 0.22em 0 0 var(--green); }
+.trow.ghost .code { color: var(--green); }
+.trow .pit { font-family: var(--mono); font-size: 0.75em; font-weight: 700; background: var(--ink); color: #000; padding: 0 0.35em; border-radius: 2px; }
+.trow .out { color: var(--muted); }
+
+.topright { position: absolute; top: 1.2em; right: 1.4em; display: flex; gap: 0.5em; align-items: stretch; }
+.chip { background: var(--panel); border-radius: 0.4em; padding: 0.4em 0.8em; text-align: right; box-shadow: 0 0.3em 1.2em rgba(0,0,0,0.4); }
+.chip .k { font-size: 0.68em; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.08em; }
+.chip .v { font-family: var(--mono); font-weight: 700; font-size: 1.15em; }
+
+.versus { position: absolute; right: 1.4em; bottom: 1.4em; width: 19em; background: var(--panel); border-radius: 0.5em; overflow: hidden;
+  box-shadow: 0 0.4em 1.6em rgba(0,0,0,0.45); }
+.versus .h { background: var(--green); color: #04140a; font-weight: 900; text-transform: uppercase; letter-spacing: 0.05em; padding: 0.4em 0.8em; font-size: 0.85em; }
+.versus .b { padding: 0.55em 0.8em 0.65em; display: grid; grid-template-columns: 1fr auto; gap: 0.2em 0.8em; align-items: baseline; }
+.versus .big { font-family: var(--mono); font-weight: 700; font-size: 1.6em; }
+.versus .lbl { color: var(--ink-2); font-size: 0.82em; }
+.versus .plan { grid-column: 1 / -1; font-family: var(--mono); font-size: 0.78em; color: var(--ink-2); }
+
+.banner { position: absolute; left: 18.4em; bottom: 1.4em; display: flex; align-items: stretch; opacity: 0;
+  transform: translateY(0.6em); transition: opacity 0.3s, transform 0.3s; }
+.banner.show { opacity: 1; transform: none; }
+.banner .tag { background: var(--red); font-weight: 900; text-transform: uppercase; letter-spacing: 0.06em; padding: 0.5em 0.8em; }
+.banner .txt { background: var(--panel); padding: 0.5em 0.9em; font-weight: 600; white-space: nowrap; }
+.banner.ghost .tag { background: var(--green); color: #04140a; }
+
+.foot { position: absolute; left: 50%; transform: translateX(-50%); bottom: 0.4em; font-size: 0.66em; color: var(--muted); white-space: nowrap; }
+.label-layer { position: absolute; inset: 0; overflow: hidden; }
+.carlabel { position: absolute; transform: translate(-50%, -100%); font-family: var(--mono); font-weight: 700; font-size: 0.7em;
+  padding: 0.05em 0.35em; border-radius: 2px; background: rgba(0,0,0,0.72); border-left: 0.25em solid; white-space: nowrap; }
+.carlabel.ghost { color: var(--green); border-color: var(--green) !important; }
+
+/* title + lights + results cards */
+.card { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(7,8,11,0.55), rgba(7,8,11,0.92));
+  opacity: 0; transition: opacity 0.4s; }
+.card.show { opacity: 1; }
+.card .inner { text-align: center; }
+.card h1 { font-size: 3.2em; line-height: 1; margin: 0 0 0.2em; font-weight: 900; font-style: italic; text-transform: uppercase; }
+.card h1 em { color: var(--red); font-style: italic; }
+.card p { color: var(--ink-2); margin: 0.2em 0; font-size: 1.1em; }
+.lights { display: flex; gap: 0.7em; justify-content: center; margin-top: 1.2em; }
+.light { width: 2.4em; height: 2.4em; border-radius: 50%; background: #2a0b0b; border: 0.2em solid #111; }
+.light.on { background: radial-gradient(circle at 35% 35%, #ff6a5e, var(--red) 60%); box-shadow: 0 0 1.2em rgba(225,6,0,0.85); }
+.results { min-width: 30em; text-align: left; background: var(--panel); border-radius: 0.6em; overflow: hidden; }
+.results .rh { background: var(--red); padding: 0.6em 1em; font-weight: 900; text-transform: uppercase; letter-spacing: 0.05em; }
+.results .rr { display: grid; grid-template-columns: 2em 0.3em 1fr auto; gap: 0.6em; align-items: center; padding: 0.35em 1em; border-top: 1px solid var(--line); }
+.results .rr.ghost { background: rgba(46,230,122,0.16); color: var(--green); }
+.results .rr .t { font-family: var(--mono); color: var(--ink-2); }
+.results .note { padding: 0.6em 1em; color: var(--ink-2); font-size: 0.8em; border-top: 1px solid var(--line); }
+
+/* ---------- interactive controls (hidden when recording) ---------- */
+.controls { position: absolute; left: 50%; transform: translateX(-50%); bottom: 2.2em; display: flex; gap: 0.6em; align-items: center;
+  background: var(--panel); padding: 0.5em 0.8em; border-radius: 0.6em; pointer-events: auto; font-size: 14px; box-shadow: 0 0.4em 1.6em rgba(0,0,0,0.5); }
+.controls button, .controls select { font: inherit; font-weight: 600; background: #1b1e26; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.controls button.primary { background: var(--red); border-color: var(--red); }
+.controls input[type=range] { width: 22em; accent-color: var(--red); }
+.controls .time { font-family: var(--mono); color: var(--ink-2); min-width: 7.5em; text-align: right; }
+body.record .controls, body.record .back { display: none; }
+.back { position: absolute; top: 1.2em; right: auto; left: 50%; transform: translateX(-50%); pointer-events: auto; font-size: 13px;
+  color: var(--ink-2); background: var(--panel); padding: 6px 12px; border-radius: 6px; text-decoration: none; }
+.back:hover { color: var(--ink); }
+@media (max-width: 760px) {
+  .tower { width: 12.5em; font-size: 0.85em; } .versus { width: 15em; font-size: 0.85em; } .banner { display: none; }
+  .controls { flex-wrap: wrap; justify-content: center; width: calc(100% - 32px); bottom: 1em; }
+  .controls input[type=range] { width: 100%; order: 9; }
+  .back { display: none; }
+}
+#loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-2); font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="loading">Loading the race…</div>
+  <div id="overlay">
+    <div class="label-layer" id="labels"></div>
+    <div class="brand"><span class="stripe"></span>Pit Wall GA <small id="raceName"></small></div>
+    <div class="tower" id="tower"><div class="tower-head"><span>Order</span><span class="lap" id="towerLap"></span></div><div class="tower-rows" id="towerRows"></div></div>
+    <div class="topright">
+      <div class="chip"><div class="k">Lap</div><div class="v" id="lapChip">-</div></div>
+      <div class="chip"><div class="k">Race time</div><div class="v" id="timeChip">-</div></div>
+      <div class="chip"><div class="k">Speed</div><div class="v" id="speedChip">-</div></div>
+    </div>
+    <div class="versus" id="versus">
+      <div class="h" id="versusHead">GA ghost vs</div>
+      <div class="b"><div class="big" id="versusDelta">-</div><div class="lbl" id="versusPos"></div><div class="lbl" id="versusLbl"></div><div></div><div class="plan" id="versusPlan"></div></div>
+    </div>
+    <div class="banner" id="banner"><div class="tag" id="bannerTag"></div><div class="txt" id="bannerTxt"></div></div>
+    <div class="foot" id="foot">Real cars: real timing data. GA ghost: lap times from the calibrated simulation. Unofficial student project, not affiliated with Formula 1.</div>
+    <div class="card" id="titleCard"><div class="inner"><h1 id="titleH"></h1><p id="titleP"></p><p id="titleQ"></p><div class="lights" id="lights"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div></div></div>
+    <div class="card" id="resultCard"><div class="inner"><div class="results" id="results"></div></div></div>
+    <a class="back" href="../#replay">← Back to the project page</a>
+    <div class="controls" id="controls">
+      <select id="raceSel" aria-label="Race"></select>
+      <button class="primary" id="playBtn">Pause</button>
+      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position in the replay">
+      <span class="time" id="vtime">0:00</span>
+      <select id="camSel" aria-label="Camera">
+        <option value="auto">Camera: director</option>
+        <option value="ghost">Camera: follow GA ghost</option>
+        <option value="leader">Camera: follow leader</option>
+        <option value="free">Camera: free (drag to orbit)</option>
+      </select>
+    </div>
+  </div>
+</div>
+<script type="module" src="replay.js"></script>
+</body>
+</html>

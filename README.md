@@ -105,6 +105,36 @@ The scripts write only to `output/` and `cache/`, whichever folder you run
 them from. The one exception is `--export-web`, which writes the Strategy Lab
 data into `docs/data/`.
 
+## 3D race replay (videos on the project page)
+
+`docs/replay/` replays a real race in 3D: the real cars drive their real lap
+times, and the GA's plan runs as a green **ghost car** in the reference
+driver's car. The broadcast-style overlay shows a timing tower with live gaps,
+tyres and pit flags, the lap counter, event banners, and a "GA ghost vs the
+real driver" box. It is an original design, not F1's graphics.
+
+- **Track:** the circuit's 3D centre line, elevation included, built from real
+  position data (OpenF1 `location`, the reference driver's fastest clean lap).
+  The terrain follows the track's height.
+- **Motion:** inside a lap, every car follows that lap's measured speed
+  profile, slow in the corners and fast on the straights. Pit stops run
+  through a pit lane.
+- **Camera:** a director cuts between chase, helicopter, drone and overview
+  shots. Every frame is a pure function of the video time.
+
+```
+python run_real_race.py --export-replay                 # writes docs/replay/data/<year>_<event>.json
+python -m http.server 8766 --directory docs              # then open http://localhost:8766/replay/
+cd tools/replay-recorder && npm install && cd ../..      # once: puppeteer-core
+node tools/replay-recorder/record.mjs --race 2024_spanish_grand_prix   # -> docs/replay/video/*.mp4
+```
+
+The recorder drives headless Edge or Chrome on the GPU (`--gl swiftshader`
+for software rendering), renders each frame with `REPLAY.renderAt(t)`, and
+pipes the frames to ffmpeg (from `pip install imageio-ffmpeg`). A 3-minute
+video takes about 6 minutes to record on an RTX 2060. If the browser crashes,
+the recorder re-opens it and continues from the same frame.
+
 ## The Strategy Lab (interactive project page)
 
 The project page has a **Strategy Lab** where visitors can:
