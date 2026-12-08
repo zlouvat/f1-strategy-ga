@@ -55,6 +55,7 @@ class CheckRow:
     driver: DriverRace
     sim_time: float
     sim_position: int
+    sim_laps: tuple[float, ...] = ()    # simulated lap times (traffic and pit loss included)
 
 
 @dataclass
@@ -79,6 +80,31 @@ def _grid_order(data: RaceData) -> tuple[list[DriverRace], str]:
         return order, "real grid"
     # No grid in the data: fall back to the finishing order (stated in the report).
     return sorted(data.drivers, key=lambda d: (d.position is None, d.position or 99)), "finishing order (no grid data)"
+
+
+def real_pit_losses(cal: Calibration, driver: str, strategy: Strategy) -> tuple[float, ...]:
+    """The pit loss the simulator should charge for each of this driver's real stops.
+
+    A measured stop cost (in-lap + out-lap vs the model) includes the out-lap
+    warm-up, which the simulator adds separately, so it is subtracted here.
+    Stops that could not be measured (e.g. under a safety car) get the team's
+    median, or the field's.
+    """
+    measured = {s["lap"]: s for s in cal.stops if s["driver"] == driver}
+    team = cal.team_of.get(driver)
+    default = cal.pit_loss + (cal.team_pit[team] - cal.field_pit if team in cal.team_pit else 0.0)
+    out, lap = [], 0
+    for stint, nxt in zip(strategy[:-1], strategy[1:]):
+        lap += stint.laps
+        s = measured.get(lap)
+        out.append(s["loss"] - cal.compounds[nxt.compound].warmup if s else default)
+    return tuple(out)
+
+
+def _wear_delta(cal: Calibration, driver: str, reference: str) -> tuple[float, float, float]:
+    """This driver's team wear relative to the reference team (whose wear our car's tyres carry)."""
+    mine, ref = cal.team_wear_delta(driver), cal.team_wear_delta(reference)
+    return tuple(a - b for a, b in zip(mine, ref))
 
 
 def build_rivals(data: RaceData, cal: Calibration, reference: str
@@ -110,6 +136,8 @@ def build_rivals(data: RaceData, cal: Calibration, reference: str
             plan="".join(s.compound.value for s in strategy),
             stint_laps=tuple(s.laps for s in strategy),
             start_ages=tuple(s.age for s in strategy),
+            pit_losses=real_pit_losses(cal, d.abbreviation, strategy),
+            wear_delta=_wear_delta(cal, d.abbreviation, reference),
         ))
         names.append(d.abbreviation)
     if our_slot is None:
@@ -130,13 +158,14 @@ def calibrate_field(data: RaceData, cal: Calibration, base_cfg: RaceConfig,
     # it really was: offset = real lap-1 time - simulated free-air lap-1 time.
     lap1 = (data.laps[data.laps["LapNumber"] == 1].set_index("Driver")["LapTimeS"].dropna().to_dict())
 
-    def offset(code: str, strategy: Strategy, pace: float) -> float | None:
+    def offset(code: str, strategy: Strategy, pace: float, wear_delta=(0.0, 0.0, 0.0)) -> float | None:
         if code not in lap1:
             return None
-        return float(lap1[code]) - simulate_race(strategy, base_cfg, pace_offset=pace).lap_times[0]
+        free = simulate_race(strategy, base_cfg, pace_offset=pace, wear_delta=wear_delta)
+        return float(lap1[code]) - free.lap_times[0]
 
     our_offset = offset(reference, ref_strategy, 0.0)
-    rival_offsets = [offset(r.name, rival_strategy(r, base_cfg), r.pace_offset) for r in rivals]
+    rival_offsets = [offset(r.name, rival_strategy(r, base_cfg), r.pace_offset, r.wear_delta) for r in rivals]
     if our_offset is None or any(o is None for o in rival_offsets):
         start_offsets, our_offset, lap1_traffic = (), None, True   # fall back to grid slots
         source += "; lap-1 times missing, so cars start from grid slots"
@@ -150,7 +179,9 @@ def calibrate_field(data: RaceData, cal: Calibration, base_cfg: RaceConfig,
                                 grid_gap=cal.grid_gap, start_offsets=start_offsets,
                                 our_start_offset=our_offset, lap1_traffic=lap1_traffic,
                                 pressure_passing=True)
-        cfg = replace(base_cfg, traffic=traffic, tyre_sets=None, reactive=False)
+        # The model check replays the reference car's real stops too.
+        cfg = replace(base_cfg, traffic=traffic, tyre_sets=None, reactive=False,
+                      our_pit_losses=real_pit_losses(cal, reference, ref_strategy))
         return traffic, FieldSimulator(cfg).run(ref_strategy, record=record)
 
     def error(result) -> float:
@@ -161,7 +192,9 @@ def calibrate_field(data: RaceData, cal: Calibration, base_cfg: RaceConfig,
     profile = [(t, error(replay(t, record=False)[1])) for t in settings.overtake_grid]
     best = min(profile, key=lambda p: p[1])[0]
     traffic, result = replay(best, record=False)
-    check = [CheckRow(real[c.name], c.result.total_time, c.finish_position)
+    # Lap 1 is timed from the start signal, so it includes the car's start offset.
+    check = [CheckRow(real[c.name], c.result.total_time, c.finish_position,
+                      (c.result.lap_times[0] + c.start_offset, *c.result.lap_times[1:]))
              for c in result.classification()]
     return FieldSetup(
         traffic=replace(traffic, our_name="GA"),

@@ -165,6 +165,27 @@ class Calibration:
     dirty_air: float = 0.0               # s/lap lost within dirty_air_gap of another car
     dirty_air_laps: int = 0
     start_samples: list[tuple[int, float]] = field(default_factory=list)   # (grid slot, lap-1 loss)
+    # --- data beyond tyres and fuel ---
+    blue_flag: float = 0.0               # s lost on a lap with blue flags (being lapped)
+    blue_flag_laps: int = 0
+    track_temp: float = 0.0              # s per deg C of track temperature above the race mean
+    track_temp_se: float = 0.0
+    track_temp_kept: bool = False        # only kept when |estimate| > 2 standard errors
+    temp_lap_corr: float = 0.0           # correlation of track temperature with lap number
+    lap_temp: list[float] = field(default_factory=list)   # track temp - mean, per lap (simulation)
+    team_of: dict[str, str] = field(default_factory=dict)
+    team_wear: dict[str, dict[Compound, float]] = field(default_factory=dict)   # wear deviation by team
+    team_lambda: float = 0.0             # ridge strength chosen by cross-validation
+    team_cv: list[tuple[float, float]] = field(default_factory=list)            # (lambda, held-out MSE)
+    stops: list[dict] = field(default_factory=list)       # every stop: driver, lap, compound, loss
+    team_pit: dict[str, float] = field(default_factory=dict)                     # median stop loss by team
+    field_pit: float = 0.0               # median stop loss over the field (same filter)
+    temp_mean: float = 0.0               # race-average track temperature over the clean laps, deg C
+
+    def team_wear_delta(self, driver: str) -> tuple[float, float, float]:
+        """(Soft, Medium, Hard) wear deviation of this driver's team, s/lap per lap."""
+        dev = self.team_wear.get(self.team_of.get(driver, ""), {})
+        return tuple(dev.get(c, 0.0) for c in COMPOUND_ORDER)
 
     @property
     def fitted_compounds(self) -> tuple[Compound, ...]:
@@ -179,12 +200,14 @@ class Calibration:
         return fuel_weighted_age(tyre_age, lap_number, stint_start, self.total_laps, self.fuel_wear_factor)
 
     def predict(self, driver: str, compound: Compound, tyre_age: float, lap_number: int,
-                stint_start: int) -> float:
-        """The fitted model's clean-air lap time."""
+                stint_start: int, temp_delta: float = 0.0) -> float:
+        """The fitted model's clean-air lap time (team wear and temperature included)."""
         fit = self.compounds[compound]
+        dev = dict(zip(COMPOUND_ORDER, self.team_wear_delta(driver)))[compound]
         return (self.intercept + self.driver_effects.get(driver, 0.0) + fit.pace_offset
-                + fit.deg_rate * self.wear_units(tyre_age, lap_number, stint_start)
+                + (fit.deg_rate + dev) * self.wear_units(tyre_age, lap_number, stint_start)
                 + fit.curvature * tyre_age * tyre_age
+                + (self.track_temp * temp_delta if self.track_temp_kept else 0.0)
                 + self.progress_slope * lap_number)
 
     def to_race_config(
@@ -200,12 +223,23 @@ class Calibration:
         tyre_sets: tuple[tuple[Compound, int], ...] | None = None,
         reactive: bool = False,
     ) -> RaceConfig:
-        """Build the simulator configuration for the reference driver's car."""
+        """Build the simulator configuration for the reference driver's car.
+
+        The car gets its team's wear rates and its team's median pit-stop
+        loss (things that hold for any strategy), and every lap gets the
+        measured track-temperature effect if it was significant.
+        """
         fuel_per_lap = settings.start_fuel_kg / total_laps
+        own_dev = dict(zip(COMPOUND_ORDER, self.team_wear_delta(self.reference_driver)))
+        team = self.team_of.get(self.reference_driver)
+        pit_loss = self.pit_loss + (self.team_pit[team] - self.field_pit
+                                    if team in self.team_pit and self.pit_loss_source == "measured" else 0.0)
+        lap_offsets = (tuple(self.track_temp * d for d in self.lap_temp)
+                       if self.track_temp_kept and len(self.lap_temp) == total_laps else ())
         tire_models = {
             c: TireModel(
                 pace_offset=f.pace_offset,
-                wear_rate=f.deg_rate,
+                wear_rate=f.deg_rate + own_dev.get(c, 0.0),
                 cliff_lap=f.max_age_seen,
                 cliff_rate=settings.cliff_rate,
                 warmup_penalty=f.warmup,
@@ -221,7 +255,8 @@ class Calibration:
             track_length_km=0.0,
             total_laps=total_laps,
             base_lap_time=self.base_lap_time(total_laps),
-            pit_loss=self.pit_loss,
+            pit_loss=pit_loss,
+            lap_offsets=lap_offsets,
             tire_models=tire_models,
             use_fuel=True,
             fuel_per_lap_kg=fuel_per_lap,
@@ -312,6 +347,19 @@ def select_clean_laps(data: RaceData, dirty_air_gap: float = 0.0) -> tuple[pd.Da
     if dirty_air_gap > 0 and "LapEndS" in laps.columns and laps["LapEndS"].notna().any():
         gaps = gap_to_car_ahead(data.laps).reindex(laps.index)
         laps["DirtyAir"] = (gaps < dirty_air_gap).fillna(False).astype(bool)
+    # Blue flags (being lapped), the car's team, and the lap's track temperature
+    # relative to the race average.
+    blue = data.blue_flags
+    laps["BlueFlag"] = [(d, int(n)) in blue for d, n in zip(laps["Driver"], laps["LapNumber"])]
+    team = {d.abbreviation: d.team for d in data.drivers}
+    laps["Team"] = laps["Driver"].map(team).fillna("?")
+    laps["TrackTemp"] = np.nan
+    if "LapEndS" in laps.columns:
+        mid = laps["LapEndS"] - laps["LapTimeS"].fillna(0) / 2
+        temps = data.track_temp_at(mid.fillna(laps["LapEndS"]))
+        if temps is not None:
+            laps["TrackTemp"] = temps
+    laps["TempDelta"] = np.nan_to_num(laps["TrackTemp"] - laps["TrackTemp"].mean()) if laps["TrackTemp"].notna().any() else 0.0
     if not laps.empty:
         drop(laps["LapTimeS"] > 1.07 * laps["LapTimeS"].min(), "slower than 107% of fastest")
     return laps.reset_index(drop=True), excluded
@@ -327,6 +375,22 @@ class _Fit:
     residuals: np.ndarray
     sigma: float
     sse: float
+    se: dict[str, float] = field(default_factory=dict)   # standard errors
+
+
+def _solve(X: np.ndarray, y: np.ndarray, penalised: np.ndarray, lam: float) -> np.ndarray:
+    """Least squares with a ridge penalty ``lam * beta_j^2`` on the penalised columns.
+
+    Done by appending one row per penalised column: sqrt(lam) in that column,
+    0 everywhere else, target 0. With lam = 0 it is ordinary least squares.
+    """
+    if lam > 0 and penalised.any():
+        k = int(penalised.sum())
+        aug = np.zeros((k, X.shape[1]))
+        aug[np.arange(k), np.where(penalised)[0]] = np.sqrt(lam)
+        X, y = np.vstack([X, aug]), np.concatenate([y, np.zeros(k)])
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    return beta
 
 
 def _design_matrix(
@@ -338,13 +402,17 @@ def _design_matrix(
     phi: float,
     total_laps: int,
     fixed_slope: float | None,
+    teams: list[str] | None = None,
+    use_temp: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """Build X (one column per model parameter) and y (lap times).
 
     Columns: intercept | one dummy per non-reference driver | one offset dummy
     per non-reference compound | W(phi) * [compound == c] for each compound |
-    age^2 * [compound == c] for each curved compound | lap_number (unless the
-    slope is fixed, then it is moved into y).
+    age^2 * [compound == c] for each curved compound | dirty air | blue flag |
+    track temperature (optional) | W(phi) * [team == T] * [compound == c] for
+    every team (optional; penalised, see fit_lap_model) | lap_number (unless
+    the slope is fixed, then it is moved into y).
     """
     n = len(laps)
     comp = laps["Compound"].map(DRY_COMPOUNDS).to_numpy()
@@ -372,6 +440,18 @@ def _design_matrix(
     if "DirtyAir" in laps.columns and laps["DirtyAir"].any():
         columns.append(laps["DirtyAir"].to_numpy(float))
         names.append("dirty_air")
+    if "BlueFlag" in laps.columns and laps["BlueFlag"].sum() >= 5:
+        columns.append(laps["BlueFlag"].to_numpy(float))
+        names.append("blue_flag")
+    if use_temp:
+        columns.append(laps["TempDelta"].to_numpy(float))
+        names.append("track_temp")
+    if teams:
+        team_col = laps["Team"].to_numpy()
+        for t in teams:
+            for c in compounds:
+                columns.append(wear * (comp == c) * (team_col == t))
+                names.append(f"teamdeg:{t}:{c.name}")
     if fixed_slope is None:
         columns.append(lap_no)
         names.append("progress")
@@ -398,19 +478,25 @@ def fit_lap_model(
     fixed_slope: float | None = None,
     keep: np.ndarray | None = None,
     max_iterations: int = 5,
+    teams: list[str] | None = None,
+    team_lambda: float = 0.0,
+    use_temp: bool = False,
 ) -> _Fit:
     """Fit the model, iteratively dropping outliers and refitting.
 
     If ``keep`` is given, that set of laps is used as-is (no outlier
     iterations) -- used when comparing values of phi on the same data.
+    Team wear deviations (``teams``) are shrunk towards 0 = the field's wear
+    by a ridge penalty ``team_lambda`` (see choose_team_lambda).
     """
     drivers = sorted(laps["Driver"].unique())
     X, y, names = _design_matrix(laps, drivers, reference_driver, compounds, curved or [],
-                                 phi, total_laps, fixed_slope)
+                                 phi, total_laps, fixed_slope, teams, use_temp)
+    penalised = np.array([n.startswith("teamdeg:") for n in names])
     fixed_keep = keep is not None
     keep = keep.copy() if fixed_keep else np.ones(len(y), dtype=bool)
     for _ in range(1 if fixed_keep else max_iterations):
-        beta, *_ = np.linalg.lstsq(X[keep], y[keep], rcond=None)
+        beta = _solve(X[keep], y[keep], penalised, team_lambda)
         residuals = y - X @ beta
         if fixed_keep:
             break
@@ -423,16 +509,60 @@ def fit_lap_model(
     if fixed_slope is not None:
         coef["progress"] = fixed_slope
     r = residuals[keep]
-    return _Fit(coef, keep, residuals, _robust_std(r), float(r @ r))
+    sigma = _robust_std(r)
+    # Standard errors (sigma^2 times the diagonal of the penalised normal matrix's inverse).
+    Xk = X[keep]
+    A = Xk.T @ Xk + np.diag(np.where(penalised, team_lambda, 0.0))
+    try:
+        se = dict(zip(names, np.sqrt(np.maximum(np.diag(np.linalg.pinv(A)), 0)) * sigma))
+    except np.linalg.LinAlgError:
+        se = {}
+    return _Fit(coef, keep, residuals, sigma, float(r @ r), se)
+
+
+def choose_team_lambda(laps: pd.DataFrame, keep: np.ndarray, fit_kwargs: dict, teams: list[str],
+                       grid=(0.0, 30.0, 100.0, 300.0, 1000.0, 3000.0, 10000.0, 1e9), folds: int = 5
+                       ) -> tuple[float, list[tuple[float, float]]]:
+    """Pick the ridge strength for team wear by cross-validation over stints.
+
+    Whole driver-stints are held out (5 folds) and predicted from the rest; the
+    strength with the smallest held-out mean squared error wins. lambda = 1e9
+    is "no team effects" (every team wears like the field), so the data
+    decides whether team-specific wear helps at all.
+    """
+    stint_id = (laps["Driver"] + "#" + laps["Stint"].astype(str)).to_numpy()
+    uniq = np.unique(stint_id[keep])
+    rng = np.random.default_rng(0)
+    fold_of = dict(zip(uniq, rng.permutation(len(uniq)) % folds))
+    fold = np.array([fold_of.get(s, -1) for s in stint_id])
+    scores = []
+    for lam in grid:
+        sq, n = 0.0, 0
+        for f in range(folds):
+            train = keep & (fold != f)
+            test = keep & (fold == f)
+            if not test.any():
+                continue
+            fit = fit_lap_model(laps, keep=train, teams=teams, team_lambda=lam, **fit_kwargs)
+            sq += float((fit.residuals[test] ** 2).sum())
+            n += int(test.sum())
+        scores.append((lam, sq / max(n, 1)))
+    return min(scores, key=lambda s: s[1])[0], scores
 
 
 # ---------------------------------------------------------------------------
 # Step 3: pit loss, warm-up and start penalty
 # ---------------------------------------------------------------------------
-def estimate_stop_losses(data: RaceData, cal: Calibration) -> list[tuple[float, Compound]]:
-    """Time lost per green-flag pit stop vs the model, with the compound fitted."""
-    samples: list[tuple[float, Compound]] = []
+def estimate_stop_losses(data: RaceData, cal: Calibration) -> list[dict]:
+    """Every green-flag pit stop: time lost vs the model, with driver, lap and compound fitted.
+
+    ``typical`` marks the stops used for the medians (10-45 s); slower ones are
+    real (a slow stop, a penalty, damage) and are still replayed for that driver.
+    """
+    stops: list[dict] = []
     laps = _add_stint_start(data.laps)
+    temp = data.track_temp_at(laps["LapEndS"] - laps["LapTimeS"].fillna(0) / 2) if "LapEndS" in laps else None
+    laps["TempDelta"] = 0.0 if temp is None else np.nan_to_num(temp - cal.temp_mean)
     for driver, g in laps.groupby("Driver"):
         if driver not in cal.driver_effects:
             continue
@@ -448,12 +578,12 @@ def estimate_stop_losses(data: RaceData, cal: Calibration) -> list[tuple[float, 
                 continue
             if pd.isna(in_lap["LapTimeS"]) or pd.isna(out_lap["LapTimeS"]) or pd.isna(out_lap["TyreAge"]):
                 continue
-            expected = (cal.predict(driver, c_in, in_lap["TyreAge"], lap, int(in_lap["StintStart"]))
-                        + cal.predict(driver, c_out, out_lap["TyreAge"], lap + 1, lap + 1))
+            expected = (cal.predict(driver, c_in, in_lap["TyreAge"], lap, int(in_lap["StintStart"]), in_lap["TempDelta"])
+                        + cal.predict(driver, c_out, out_lap["TyreAge"], lap + 1, lap + 1, out_lap["TempDelta"]))
             loss = float(in_lap["LapTimeS"] + out_lap["LapTimeS"] - expected)
-            if 10.0 <= loss <= 45.0:       # outside this = slow stop, penalty, damage
-                samples.append((loss, c_out))
-    return samples
+            stops.append({"driver": driver, "lap": int(lap), "compound": c_out, "loss": loss,
+                          "typical": 10.0 <= loss <= 45.0})
+    return stops
 
 
 def lap1_losses(data: RaceData, cal: Calibration) -> dict[str, float]:
@@ -542,13 +672,18 @@ def calibrate(data: RaceData, settings: RealRaceSettings, reference_driver: str)
         excluded["compound with too little data"] = int(unfitted_mask.sum())
         clean = clean[~unfitted_mask]
     clean = clean.reset_index(drop=True)
+    temp_mean = float(clean["TrackTemp"].mean()) if clean["TrackTemp"].notna().any() else 0.0
+    clean["TempDelta"] = np.nan_to_num(clean["TrackTemp"] - temp_mean) if clean["TrackTemp"].notna().any() else 0.0
+    use_temp = bool(np.std(clean["TempDelta"]) > 0.2)          # needs some temperature variation
 
     curved = list(fitted) if settings.fit_curvature else []
     low, high = settings.progress_slope_bounds
 
-    def fit(phi: float, fixed_slope: float | None, keep: np.ndarray | None = None) -> _Fit:
+    def fit(phi: float, fixed_slope: float | None, keep: np.ndarray | None = None, **extra) -> _Fit:
         return fit_lap_model(clean, reference_driver, fitted, settings.outlier_sigma, total_laps=N,
-                             phi=phi, curved=curved, fixed_slope=fixed_slope, keep=keep)
+                             phi=phi, curved=curved, fixed_slope=fixed_slope, keep=keep,
+                             use_temp=extra.get("use_temp", use_temp),
+                             teams=extra.get("teams"), team_lambda=extra.get("team_lambda", 0.0))
 
     # (a) Robust fit with plain linear wear decides which laps are outliers.
     base = fit(0.0, None)
@@ -580,6 +715,28 @@ def calibrate(data: RaceData, settings: RealRaceSettings, reference_driver: str)
                      f"using the prior {settings.prior_progress_slope:+.3f}.")
         fixed_slope = settings.prior_progress_slope
         final = fit(phi, fixed_slope)
+
+    # (d) Team-specific wear: a deviation per team and compound, pulled towards the
+    # field's wear by a ridge penalty whose strength is chosen by cross-validation.
+    teams = sorted(t for t in clean["Team"].unique() if t != "?")
+    keep = final.keep
+    team_lambda, team_cv = choose_team_lambda(
+        clean, keep, dict(reference_driver=reference_driver, compounds=fitted, outlier_sigma=settings.outlier_sigma,
+                          total_laps=N, phi=phi, curved=curved, fixed_slope=fixed_slope, use_temp=use_temp), teams)
+    if team_lambda >= 1e8:
+        notes.append("Cross-validation found no benefit from team-specific wear; every team wears like the field.")
+    final = fit(phi, fixed_slope, keep=keep, teams=teams, team_lambda=team_lambda)
+
+    # (e) Track temperature: keep only if the estimate is at least 2 standard errors from 0.
+    temp_kept = False
+    if use_temp:
+        est, se = final.coef.get("track_temp", 0.0), final.se.get("track_temp", np.inf)
+        temp_kept = abs(est) > 2 * se
+        if not temp_kept:
+            notes.append(f"Track temperature effect {est:+.3f} +- {se:.3f} s/degC is not clearly non-zero; left out.")
+            final = fit(phi, fixed_slope, keep=keep, teams=teams, team_lambda=team_lambda, use_temp=False)
+    temp_fit = (final.coef.get("track_temp", 0.0), final.se.get("track_temp", 0.0)) if temp_kept else \
+        ((est, se) if use_temp else (0.0, 0.0))
     coef = final.coef
 
     if (~final.keep).any():
@@ -659,15 +816,36 @@ def calibrate(data: RaceData, settings: RealRaceSettings, reference_driver: str)
         notes=notes,
         dirty_air=float(coef.get("dirty_air", 0.0)),
         dirty_air_laps=int(fit_laps["DirtyAir"].sum()) if "DirtyAir" in fit_laps else 0,
+        blue_flag=float(coef.get("blue_flag", 0.0)),
+        blue_flag_laps=int(fit_laps["BlueFlag"].sum()) if "BlueFlag" in fit_laps else 0,
+        track_temp=float(temp_fit[0]),
+        track_temp_se=float(temp_fit[1]),
+        track_temp_kept=temp_kept,
+        team_of={d.abbreviation: d.team for d in data.drivers},
+        team_wear={t: {c: float(coef.get(f"teamdeg:{t}:{c.name}", 0.0)) for c in fitted} for t in teams},
+        team_lambda=float(team_lambda),
+        team_cv=team_cv,
+        temp_mean=temp_mean,
     )
+    # Track temperature per lap (for the simulation) and its correlation with lap number.
+    all_laps = data.laps
+    if use_temp:
+        mid = all_laps["LapEndS"] - all_laps["LapTimeS"].fillna(0) / 2
+        t_all = pd.Series(data.track_temp_at(mid.fillna(all_laps["LapEndS"])) - temp_mean, index=all_laps.index)
+        per_lap = t_all.groupby(all_laps["LapNumber"]).median()
+        cal.lap_temp = [float(per_lap.get(k, 0.0)) for k in range(1, N + 1)]
+        ok = clean["TempDelta"].notna()
+        cal.temp_lap_corr = float(np.corrcoef(clean.loc[ok, "TempDelta"], clean.loc[ok, "LapNumber"])[0, 1])
 
-    # Step 3a: pit loss and per-compound warm-up.
-    stops = estimate_stop_losses(data, cal)
-    cal.pit_loss_samples = [loss for loss, _ in stops]
+    # Step 3a: pit loss and per-compound warm-up (typical stops), per-team medians,
+    # and every stop kept so that rivals can replay their real stops.
+    cal.stops = estimate_stop_losses(data, cal)
+    stops = [s for s in cal.stops if s["typical"]]
+    cal.pit_loss_samples = [s["loss"] for s in stops]
     if stops:
         by_compound: dict[Compound, list[float]] = {}
-        for loss, c in stops:
-            by_compound.setdefault(c, []).append(loss)
+        for s in stops:
+            by_compound.setdefault(s["compound"], []).append(s["loss"])
         enough = {c: float(np.median(v)) for c, v in by_compound.items()
                   if len(v) >= settings.min_stops_for_warmup}
         overall = float(np.median(cal.pit_loss_samples))
@@ -676,6 +854,11 @@ def calibrate(data: RaceData, settings: RealRaceSettings, reference_driver: str)
             f.warmup_stops = len(by_compound.get(c, []))
             f.warmup = (enough[c] - base_loss) if c in enough else max(0.0, overall - base_loss)
         cal.pit_loss, cal.pit_loss_source = base_loss, "measured"
+        cal.field_pit = overall
+        by_team: dict[str, list[float]] = {}
+        for s in stops:
+            by_team.setdefault(cal.team_of.get(s["driver"], "?"), []).append(s["loss"])
+        cal.team_pit = {t: float(np.median(v)) for t, v in by_team.items() if len(v) >= 2}
     else:
         notes.append("No clean green-flag pit stop found; using the prior pit loss and no warm-up.")
     if settings.pit_loss_override is not None:

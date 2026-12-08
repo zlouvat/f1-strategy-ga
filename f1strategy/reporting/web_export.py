@@ -70,9 +70,12 @@ def _config(cfg: RaceConfig) -> dict:
             "lap1_traffic": tc.lap1_traffic,
             "our_start_offset": tc.our_start_offset,
             "start_offsets": list(tc.start_offsets),
-            "rivals": [{"name": r.name, "pace_offset": r.pace_offset, "plan": _plan(rival_strategy(r, cfg))}
+            "rivals": [{"name": r.name, "pace_offset": r.pace_offset, "plan": _plan(rival_strategy(r, cfg)),
+                        "pit_losses": list(r.pit_losses), "wear_delta": list(r.wear_delta)}
                        for r in tc.rivals],
         },
+        "lap_offsets": list(cfg.lap_offsets),
+        "our_pit_losses": list(cfg.our_pit_losses),
     }
 
 

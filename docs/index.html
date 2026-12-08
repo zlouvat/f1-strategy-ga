@@ -345,9 +345,9 @@ input[type=range] { accent-color: var(--red); width: 100%; }
 
     <div class="tiles">
       <div class="tile"><div class="num">20 cars</div><div class="lbl">the real field: fitted pace, real strategies, real tyre sets, real lap-1 order</div></div>
-      <div class="tile"><div class="num">0.31 s</div><div class="lbl">per lap lost in dirty air at Barcelona, measured from 285 laps</div></div>
-      <div class="tile"><div class="num">= optimum</div><div class="lbl">GA matches a brute-force search of all 33,414 legal plans with up to 2 stops</div></div>
-      <div class="tile"><div class="num">4.3 s</div><div class="lbl">mean error replaying the real Monza race, top 5 in the right order</div></div>
+      <div class="tile"><div class="num">0.32 s</div><div class="lbl">per lap lost in dirty air at Barcelona, measured from 299 laps</div></div>
+      <div class="tile"><div class="num">≤ 0.3 s</div><div class="lbl">from the brute-force best of all legal plans with up to 2 stops (33,414 at Barcelona; exact match at Monza)</div></div>
+      <div class="tile"><div class="num">0.1 s</div><div class="lbl">error replaying Verstappen's real Barcelona win (whole field: 3.8 s mean, Monza 3.2 s)</div></div>
     </div>
   </div>
 </div>
@@ -536,7 +536,9 @@ input[type=range] { accent-color: var(--red); width: 100%; }
         <div class="s-num">SECTOR 2</div><div class="s-bar"></div>
         <h3>Calibrate</h3>
         <p>One least-squares fit to every clean lap gives each car's free-air pace, a curved tyre-wear
-           model that wears faster on a full tank, the cost of dirty air, pit loss, warm-up and lap 1.</p>
+           model that wears faster on a full tank, and the cost of dirty air and blue flags. Team tyre wear and
+           track temperature are kept only if cross-validation or significance tests support them. Each real
+           pit stop's loss is measured, and so are warm-up and lap 1.</p>
         <code>realdata/calibration.py</code>
       </div>
       <div class="sector">
@@ -557,7 +559,9 @@ input[type=range] { accent-color: var(--red); width: 100%; }
 
     <div class="formula">
       <span class="c"># the lap-time model, fitted to every clean lap of the race (W = fuel-weighted tyre age)</span><br>
-      lap_time = base + driver[d] + offset[c] + deg[c] × W(φ) + curv[c] × age² + dirty_air × [following] + k × lap
+      lap_time = base + driver[d] + offset[c] + (deg[c] + team[t,c]) × W(φ) + curv[c] × age² + dirty_air × [following]<br>
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ blue × [being lapped] + temp × (track °C − mean) + k × lap<br>
+      <span class="c"># team[t,c] is shrunk towards 0 (ridge, strength picked by 5-fold CV); temp is dropped unless |estimate| &gt; 2 SE</span>
     </div>
 
     <div class="ga-grid">
@@ -648,55 +652,55 @@ const RACES = [
   {
     id: "esp", name: "2024 Spanish GP", circuit: "Barcelona · 66 laps", laps: 66, source: "FastF1",
     refDriver: "VER", plot: "assets/spanish_gp_2024.png",
-    ga: { plan: "S18 M24 M24", sim: 5295.779, pos: 1, rules: "undercut after 1 lap stuck if the stop is ≤ 6 laps away" },
+    ga: { plan: "M20 S21 M25", sim: 5294.005, pos: 1, rules: "cover a rival ≤ 3 s behind if the stop is ≤ 2 laps away" },
     drivers: [
       // sim / simPos: that strategy driven by VER's car in the simulated race; err: replay error (model check)
-      { pos: 1, code: "VER", name: "Max Verstappen", team: "Red Bull Racing", plan: "S17* M27 S22", real: 5300.227, sim: 5306.144, simPos: 2, err: 5.92 },
-      { pos: 2, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "S23 M24 S19*", real: 5302.446, sim: 5307.129, simPos: 2, err: 0.50 },
-      { pos: 3, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "S16* M27 S23*", real: 5318.017, sim: 5309.522, simPos: 2, err: -3.36 },
-      { pos: 4, code: "RUS", name: "George Russell", team: "Mercedes", plan: "S15* M21 H30", real: 5322.547, sim: 5304.526, simPos: 2, err: -8.74 },
-      { pos: 5, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "S24 M23 S19*", real: 5322.936, sim: 5309.483, simPos: 2, err: -4.61 },
+      { pos: 1, code: "VER", name: "Max Verstappen", team: "Red Bull Racing", plan: "S17* M27 S22", real: 5300.227, sim: 5301.675, simPos: 1, err: -0.11 },
+      { pos: 2, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "S23 M24 S19*", real: 5302.446, sim: 5308.156, simPos: 2, err: 0.12 },
+      { pos: 3, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "S16* M27 S23*", real: 5318.017, sim: 5307.966, simPos: 2, err: -8.98 },
+      { pos: 4, code: "RUS", name: "George Russell", team: "Mercedes", plan: "S15* M21 H30", real: 5322.547, sim: 5303.276, simPos: 2, err: -0.04 },
+      { pos: 5, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "S24 M23 S19*", real: 5322.936, sim: 5305.685, simPos: 2, err: -2.96 },
     ],
     compounds: [
-      { c: "S", name: "Soft", offset: 0.000, deg: 0.064, curv: 0.00152, warm: 0.15, laps: 397, longest: 26, src: "fitted" },
-      { c: "M", name: "Medium", offset: 0.125, deg: 0.073, curv: 0.0, warm: 0.00, laps: 371, longest: 32, src: "fitted" },
-      { c: "H", name: "Hard", offset: 0.137, deg: 0.071, curv: 0.00012, warm: 0.94, laps: 290, longest: 37, src: "fitted" },
+      { c: "S", name: "Soft", offset: 0.000, deg: 0.066, curv: 0.00160, warm: 0.12, laps: 403, longest: 26, src: "fitted" },
+      { c: "M", name: "Medium", offset: 0.172, deg: 0.074, curv: 0.0, warm: 0.00, laps: 373, longest: 32, src: "fitted" },
+      { c: "H", name: "Hard", offset: 0.401, deg: 0.045, curv: 0.00089, warm: 0.54, laps: 308, longest: 37, src: "fitted" },
     ],
     refCompound: "Soft",
-    kv: [["22.46 s", "pit-stop loss (42 stops)"], ["+0.31 s", "per lap in dirty air"], ["1.75 s", "pressure needed to overtake"],
-         ["+20%", "tyre wear on a full tank"], ["3.17 s", "start + 0.39 s per grid slot"], ["5.5 s", "mean replay error"]],
+    kv: [["22.50 s", "pit-stop loss (42 stops)"], ["+0.32 s", "per lap in dirty air"], ["1.75 s", "pressure needed to overtake"],
+         ["+20%", "tyre wear on a full tank"], ["2.85 s", "start + 0.42 s per grid slot"], ["3.8 s", "mean replay error"]],
     insights: [
-      "<b>Same stop count as the teams.</b> The GA chose a 2-stop race, like all of the top five, and it is the brute-force optimum of all 33,414 legal plans.",
-      "<b>Saves the used Soft.</b> Verstappen had one used Soft (3 laps) plus new sets. The GA starts on the new Soft and never needs the used one.",
-      "<b>Why not the Hard?</b> In this race's data the Hard is no faster than the Medium as both age, and it costs 0.94 s extra on a cold out-lap. Only Russell ran it.",
-      "<b>Read with care:</b> the replay puts Verstappen's own race 5.9 s slow, mostly in simulated traffic, so much of the gap to his real plan is within the model's error.",
-      "<b>Pit rules evolved but never fired:</b> the plan already keeps the car in clear air (1.8 s lost in traffic all race).",
+      "<b>Same stop count as the teams.</b> The GA chose a 2-stop race, like all of the top five. Brute force over all 33,414 legal plans finds S19 → M23 → M24, 0.3 s quicker: the GA found a near-tie, not the exact optimum.",
+      "<b>Two near-equal shapes.</b> The GA starts on a new Medium and runs the new Soft in the middle, on a lighter car. The brute-force best starts on the Soft, like the teams did. In this model the two orders are worth almost the same.",
+      "<b>Why not the Hard?</b> In this race's data a new Hard is 0.40 s/lap slower than a new Soft, and it loses another 0.54 s on a cold out-lap. Only Russell ran it.",
+      "<b>The replay is now close for the winner:</b> Verstappen's real race is reproduced within 0.1 s (was 5.9 s), so the GA's 7.7 s gain over his plan is larger than the model's error for his car. Hamilton is still 9 s off, all of it on green-flag laps.",
+      "<b>Pit rules evolved but never fired:</b> the plan already keeps the car in clear air (1.2 s lost in traffic all race).",
     ],
   },
   {
     id: "ita", name: "2024 Italian GP", circuit: "Monza · 53 laps", laps: 53, source: "OpenF1",
     refDriver: "LEC", plot: "assets/italian_gp_2024.png",
-    ga: { plan: "M18 H35", sim: 4481.469, pos: 1, rules: "cover a rival ≤ 1 s behind; undercut after 2 laps stuck" },
+    ga: { plan: "M21 H32", sim: 4476.421, pos: 1, rules: "cover a rival ≤ 0.5 s behind; undercut after 4 laps stuck" },
     drivers: [
-      { pos: 1, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "M15 H38", real: 4480.727, sim: 4483.013, simPos: 1, err: 2.29 },
-      { pos: 2, code: "PIA", name: "Oscar Piastri", team: "McLaren", plan: "M16 H22 H15", real: 4483.391, sim: 4491.353, simPos: 3, err: 3.21 },
-      { pos: 3, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "M14 H18 H21", real: 4486.880, sim: 4492.937, simPos: 3, err: -0.98 },
-      { pos: 4, code: "SAI", name: "Carlos Sainz", team: "Ferrari", plan: "M19 H34", real: 4496.348, sim: 4481.672, simPos: 1, err: 2.53 },
-      { pos: 5, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "M15 H22 H16", real: 4503.547, sim: 4491.435, simPos: 3, err: 1.75 },
+      { pos: 1, code: "LEC", name: "Charles Leclerc", team: "Ferrari", plan: "M15 H38", real: 4480.727, sim: 4479.598, simPos: 1, err: -1.00 },
+      { pos: 2, code: "PIA", name: "Oscar Piastri", team: "McLaren", plan: "M16 H22 H15", real: 4483.391, sim: 4489.686, simPos: 3, err: 1.99 },
+      { pos: 3, code: "NOR", name: "Lando Norris", team: "McLaren", plan: "M14 H18 H21", real: 4486.880, sim: 4490.732, simPos: 3, err: -3.04 },
+      { pos: 4, code: "SAI", name: "Carlos Sainz", team: "Ferrari", plan: "M19 H34", real: 4496.348, sim: 4476.767, simPos: 1, err: -2.67 },
+      { pos: 5, code: "HAM", name: "Lewis Hamilton", team: "Mercedes", plan: "M15 H22 H16", real: 4503.547, sim: 4489.853, simPos: 3, err: -1.86 },
     ],
     compounds: [
-      { c: "S", name: "Soft", offset: -0.600, deg: 0.100, curv: 0.0, warm: 1.03, laps: 1, longest: 2, src: "prior" },
-      { c: "M", name: "Medium", offset: 0.000, deg: 0.000, curv: 0.00486, warm: 0.00, laps: 221, longest: 21, src: "fitted" },
-      { c: "H", name: "Hard", offset: -0.484, deg: 0.031, curv: 0.00011, warm: 1.04, laps: 642, longest: 43, src: "fitted" },
+      { c: "S", name: "Soft", offset: -0.600, deg: 0.100, curv: 0.0, warm: 1.35, laps: 1, longest: 2, src: "prior" },
+      { c: "M", name: "Medium", offset: 0.000, deg: 0.000, curv: 0.00288, warm: 0.00, laps: 226, longest: 21, src: "fitted" },
+      { c: "H", name: "Hard", offset: -0.434, deg: 0.031, curv: 0.00007, warm: 1.41, laps: 650, longest: 43, src: "fitted" },
     ],
     refCompound: "Medium",
-    kv: [["24.79 s", "pit-stop loss (30 stops)"], ["+0.09 s", "per lap in dirty air"], ["1.00 s", "pressure needed to overtake"],
-         ["+100%", "tyre wear on a full tank*"], ["3.49 s", "start + 0.37 s per grid slot"], ["4.3 s", "mean replay error"]],
+    kv: [["24.71 s", "pit-stop loss (30 stops)"], ["+0.09 s", "per lap in dirty air"], ["2.00 s", "pressure needed to overtake"],
+         ["+100%", "tyre wear on a full tank*"], ["3.55 s", "start + 0.37 s per grid slot"], ["3.2 s", "mean replay error"]],
     insights: [
-      "<b>The model replays the real race well:</b> Leclerc wins within 2.3 s of his real time and the top five finish in the right order.",
-      "<b>A one-stop, like the winner.</b> The GA picks M18 → H35 (the brute-force optimum), 1.5 s quicker than Leclerc's real M15 → H38 in the same car.",
-      "<b>The two-stops cost about 10 s.</b> In Leclerc's car, the McLarens' and Hamilton's 2-stop plans finish P3, 9.9 to 11.5 s behind. A 24.8 s pit loss is expensive at Monza.",
-      "<b>Hard beat Medium.</b> In this race's data the Hard was 0.48 s/lap quicker when new, so the GA runs the Medium only as long as it must.",
+      "<b>The model replays the real race well:</b> Leclerc wins within 1.0 s of his real time, and every top-eight driver is within 3.1 s. Only the two McLarens swap places.",
+      "<b>A one-stop, like the winner.</b> The GA picks M21 → H32 (the brute-force optimum), 3.2 s quicker than Leclerc's real M15 → H38 in the same car. Sainz's M19 → H34 is almost the same plan and only 0.35 s slower.",
+      "<b>The two-stops cost about 13 s.</b> In Leclerc's car, the McLarens' and Hamilton's 2-stop plans finish P3, 13.3 to 14.3 s behind. A 24.9 s pit loss for Ferrari is expensive at Monza.",
+      "<b>Hard beat Medium.</b> In this race's data the Hard was 0.43 s/lap quicker when new, so the GA runs the Medium only as long as it must.",
       "<b>*Shaky estimate:</b> the fuel effect on wear hit the edge of its range because the Medium was only run early in the race; the report flags this.",
     ],
   },

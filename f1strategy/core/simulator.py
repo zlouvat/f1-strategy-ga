@@ -76,6 +76,7 @@ class RaceResult:
     laps: list[LapRecord] = field(default_factory=list)   # filled only if recorded
     lap_times: list[float] = field(default_factory=list)  # always filled (fast path)
     pit_flags: list[bool] = field(default_factory=list)
+    pit_times: list[float] = field(default_factory=list)  # pit loss added on each lap (0 if no stop)
 
 
 # ---------------------------------------------------------------------------
@@ -90,14 +91,17 @@ def cliff_penalty(model: TireModel, tire_age: int) -> float:
 class CarState:
     """One car's tyres, fuel and lap counter. Call ``lap_time`` then ``finish_lap``."""
 
-    def __init__(self, cfg: RaceConfig, pace_offset: float = 0.0) -> None:
+    def __init__(self, cfg: RaceConfig, pace_offset: float = 0.0,
+                 wear_delta: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> None:
         self.cfg = cfg
         self.pace_offset = pace_offset
+        self.wear_delta = dict(zip((Compound.SOFT, Compound.MEDIUM, Compound.HARD), wear_delta))
         self.start_fuel = cfg.start_fuel_kg
         self.lap_index = 0            # 0-based lap counter for the whole race
         self.stint_index = -1
         self.compound: Compound | None = None
         self.model: TireModel | None = None
+        self.rate = 0.0               # this car's wear rate on the current compound
         self.age = 0
         self.wear = 0.0
         self.out_lap = False
@@ -107,8 +111,9 @@ class CarState:
         self.stint_index += 1
         self.compound = stint.compound
         self.model = self.cfg.tire_models[stint.compound]
+        self.rate = self.model.wear_rate + self.wear_delta[stint.compound]
         self.age = stint.age
-        self.wear = self.model.wear_rate * stint.age
+        self.wear = self.rate * stint.age
         self.out_lap = self.stint_index > 0          # first lap after a pit stop
 
     @property
@@ -133,6 +138,8 @@ class CarState:
             t += cfg.start_penalty                   # standing start
         if cfg.use_warmup and self.out_lap:
             t += m.warmup_penalty                    # cold tyres on the out-lap
+        if cfg.lap_offsets:
+            t += cfg.lap_offsets[self.lap_index]     # e.g. track temperature on this lap
         return t
 
     def record(self, lap_time: float, pitted: bool) -> LapRecord:
@@ -142,7 +149,7 @@ class CarState:
     def finish_lap(self) -> None:
         """Advance one lap: tyres wear (faster while heavy with fuel), fuel burns."""
         fuel_fraction = self.fuel_kg / self.start_fuel if self.start_fuel > 0 else 0.0
-        self.wear += self.model.wear_rate * (1.0 + self.cfg.fuel_wear_factor * fuel_fraction)
+        self.wear += self.rate * (1.0 + self.cfg.fuel_wear_factor * fuel_fraction)
         self.age += 1
         self.lap_index += 1
         self.out_lap = False
@@ -156,11 +163,15 @@ def simulate_race(
     cfg: RaceConfig,
     record_laps: bool = False,
     pace_offset: float = 0.0,
+    wear_delta: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    pit_losses: tuple[float, ...] = (),
 ) -> RaceResult:
     """Simulate one car's race in clean air (no other cars).
 
     ``pace_offset`` makes the whole car faster (negative) or slower (positive)
-    per lap -- used for rivals. The strategy must cover the race distance.
+    per lap; ``wear_delta`` changes its wear rate per compound; ``pit_losses``
+    gives each stop its own cost (default: ``cfg.pit_loss``) -- used for real
+    rivals. The strategy must cover the race distance.
     """
     if sum(s.laps for s in strategy) != cfg.total_laps:
         raise ValueError(
@@ -168,11 +179,12 @@ def simulate_race(
             f"race is {cfg.total_laps}"
         )
 
-    car = CarState(cfg, pace_offset)
+    car = CarState(cfg, pace_offset, wear_delta)
     total_time = 0.0
     records: list[LapRecord] = []
     lap_times: list[float] = []
     pit_flags: list[bool] = []
+    pit_times: list[float] = []
     last_stint = len(strategy) - 1
 
     for stint_idx, stint in enumerate(strategy):
@@ -181,16 +193,19 @@ def simulate_race(
             lap_time = car.lap_time()
             # Pit at the end of the last lap of every stint except the final one.
             pitted = k == stint.laps - 1 and stint_idx < last_stint
+            loss = 0.0
             if pitted:
-                lap_time += cfg.pit_loss
+                loss = pit_losses[stint_idx] if stint_idx < len(pit_losses) else cfg.pit_loss
+                lap_time += loss
             total_time += lap_time
             lap_times.append(lap_time)
             pit_flags.append(pitted)
+            pit_times.append(loss)
             if record_laps:
                 records.append(car.record(lap_time, pitted))
             car.finish_lap()
 
-    return RaceResult(total_time, len(strategy) - 1, records, lap_times, pit_flags)
+    return RaceResult(total_time, len(strategy) - 1, records, lap_times, pit_flags, pit_times)
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +319,8 @@ class FieldSimulator:
         self.rivals = list(tc.rivals)
         self.rival_strategies = [rival_strategy(r, cfg) for r in self.rivals]
         self.rival_free = [
-            simulate_race(s, cfg, record_laps=True, pace_offset=r.pace_offset)
+            simulate_race(s, cfg, record_laps=True, pace_offset=r.pace_offset,
+                          wear_delta=r.wear_delta, pit_losses=r.pit_losses)
             for r, s in zip(self.rivals, self.rival_strategies)
         ]
         # Grid: rivals in listed order, our car inserted at our_grid_position.
@@ -324,13 +340,16 @@ class FieldSimulator:
             driver = PlanFollower(strategy, policy, cfg)
             our_times: list[float] = []
             our_pits: list[bool] = []
+            our_pit_times: list[float] = []
             our_records = driver.records
         else:
-            free0 = simulate_race(strategy, cfg, record_laps=record)
+            free0 = simulate_race(strategy, cfg, record_laps=record, pit_losses=cfg.our_pit_losses)
             our_times, our_pits, our_records = free0.lap_times, free0.pit_flags, free0.laps
+            our_pit_times = free0.pit_times
 
         times = [our_times] + [f.lap_times for f in self.rival_free]
         pits = [our_pits] + [f.pit_flags for f in self.rival_free]
+        pit_cost = [our_pit_times] + [f.pit_times for f in self.rival_free]
         n = len(times)
         if tc.start_offsets and tc.our_start_offset is not None:
             start = [tc.our_start_offset, *tc.start_offsets]     # real lap-1 order and gaps
@@ -340,6 +359,7 @@ class FieldSimulator:
         prev_cum = list(start)                               # ... one lap earlier
         pressure = [0.0] * n                                 # built-up advantage while stuck
         laps_out: list[list[LapRecord]] = [[] for _ in range(n)]
+        lap_hist: list[list[float]] = [[] for _ in range(n)]   # lap times with traffic
 
         for k in range(cfg.total_laps):
             if reactive:
@@ -351,6 +371,7 @@ class FieldSimulator:
                 t, p = driver.drive_lap(k + 1, behind_pitted)
                 our_times.append(t)
                 our_pits.append(p)
+                our_pit_times.append(cfg.pit_loss if p else 0.0)
 
             # Cars are handled in the order they started this lap. Each car is
             # compared with the cars ahead of it, which are already resolved.
@@ -363,7 +384,7 @@ class FieldSimulator:
             no_traffic = k == 0 and not tc.lap1_traffic
             for i in order:
                 pitting = pits[i][k]
-                on_track = times[i][k] - (cfg.pit_loss if pitting else 0.0)
+                on_track = times[i][k] - pit_cost[i][k]
                 t_free = cum[i] + on_track
                 t = t_free
                 for t_j, j_pitting, j_on_track in (() if no_traffic else reversed(ahead)):   # nearest car first
@@ -394,7 +415,8 @@ class FieldSimulator:
                         pressure[i] = 0.0
                 ahead.append((t, pitting, on_track))
                 held[i] = t - t_free
-                new_cum[i] = t + (cfg.pit_loss if pitting else 0.0)
+                new_cum[i] = t + pit_cost[i][k]
+                lap_hist[i].append(new_cum[i] - cum[i])
 
             if reactive:
                 driver.after_traffic(held[0])
@@ -418,7 +440,7 @@ class FieldSimulator:
             CarResult(
                 name=names[i], strategy=strategies[i], pace_offset=paces[i],
                 grid_position=self.grid[i], is_us=(i == 0), start_offset=start[i],
-                result=RaceResult(cum[i], len(strategies[i]) - 1, laps_out[i]),
+                result=RaceResult(cum[i], len(strategies[i]) - 1, laps_out[i], lap_hist[i]),
                 finish_position=final[i],
             )
             for i in range(n)

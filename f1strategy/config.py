@@ -124,6 +124,10 @@ class RivalCar:
         stint_laps:    Exact stint lengths instead of ``pit_fractions`` (used
                        for real drivers, whose actual stints are known).
         start_ages:    Tyre age of each stint's set at the start (0 = new set).
+        pit_losses:    Seconds each of this car's stops cost (real races: the
+                       measured loss of each real stop). Empty = ``pit_loss``.
+        wear_delta:    Extra wear rate (s/lap per lap) on Soft, Medium, Hard
+                       for this car, relative to our car (team-specific wear).
     """
 
     name: str
@@ -132,6 +136,8 @@ class RivalCar:
     pit_fractions: tuple[float, ...] = ()
     stint_laps: tuple[int, ...] = ()
     start_ages: tuple[int, ...] = ()
+    pit_losses: tuple[float, ...] = ()
+    wear_delta: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 # A plausible Bahrain field: a mix of 1- and 2-stop plans, listed in grid
@@ -219,6 +225,11 @@ class RaceConfig:
     start_penalty: float = 4.5        # s; lap 1 is slower (standing start + Turn 1 scramble)
     track_evolution: float = 0.012    # s/lap the track gets faster as rubber is laid down
     use_warmup: bool = True           # apply TireModel.warmup_penalty on out-laps
+    # Real races: seconds added to every car's lap k (k = 0..N-1), e.g. the
+    # measured effect of that lap's track temperature. Empty = none.
+    lap_offsets: tuple[float, ...] = ()
+    # Real races, model check only: the reference car's measured loss per stop.
+    our_pit_losses: tuple[float, ...] = ()
 
     # --- Other cars -----------------------------------------------------
     traffic: TrafficConfig = field(default_factory=TrafficConfig)

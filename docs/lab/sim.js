@@ -20,9 +20,11 @@ function cliffPenalty(m, age) {
 }
 
 export class CarState {
-  constructor(cfg, paceOffset = 0) {
+  constructor(cfg, paceOffset = 0, wearDelta = [0, 0, 0]) {
     this.cfg = cfg;
     this.pace = paceOffset;
+    this.wearDelta = { S: wearDelta[0], M: wearDelta[1], H: wearDelta[2] };   // team tyre wear vs reference
+    this.rate = 0.0;
     this.startFuel = cfg.use_fuel ? cfg.total_laps * cfg.fuel_per_lap_kg : 0.0;
     this.lapIndex = 0;
     this.stintIndex = -1;
@@ -36,8 +38,9 @@ export class CarState {
     this.stintIndex += 1;
     this.compound = compound;
     this.model = this.cfg.tires[compound];
+    this.rate = this.model.wear_rate + this.wearDelta[compound];
     this.age = age;
-    this.wear = this.model.wear_rate * age;
+    this.wear = this.rate * age;
     this.outLap = this.stintIndex > 0;
   }
   get fuelKg() {
@@ -50,21 +53,23 @@ export class CarState {
       + this.fuelKg * cfg.fuel_time_per_kg - cfg.track_evolution * this.lapIndex;
     if (this.lapIndex === 0) t += cfg.start_penalty;
     if (cfg.use_warmup && this.outLap) t += m.warmup_penalty;
+    if (cfg.lap_offsets && cfg.lap_offsets.length) t += cfg.lap_offsets[this.lapIndex];   // track temperature
     return t;
   }
   finishLap() {
     const fuelFraction = this.startFuel > 0 ? this.fuelKg / this.startFuel : 0.0;
-    this.wear += this.model.wear_rate * (1.0 + this.cfg.fuel_wear_factor * fuelFraction);
+    this.wear += this.rate * (1.0 + this.cfg.fuel_wear_factor * fuelFraction);
     this.age += 1;
     this.lapIndex += 1;
     this.outLap = false;
   }
 }
 
-// One car in clean air, fixed plan (simulate_race).
-export function simulateRace(plan, cfg, paceOffset = 0) {
-  const car = new CarState(cfg, paceOffset);
-  const lapTimes = [], pitFlags = [], laps = [];
+// One car in clean air, fixed plan (simulate_race). pitLosses: each stop's own
+// cost (measured for real rivals); missing entries use cfg.pit_loss.
+export function simulateRace(plan, cfg, paceOffset = 0, wearDelta = [0, 0, 0], pitLosses = []) {
+  const car = new CarState(cfg, paceOffset, wearDelta);
+  const lapTimes = [], pitFlags = [], pitTimes = [], laps = [];
   let total = 0.0;
   const last = plan.length - 1;
   plan.forEach((stint, si) => {
@@ -72,15 +77,20 @@ export function simulateRace(plan, cfg, paceOffset = 0) {
     for (let k = 0; k < stint[1]; k++) {
       let t = car.lapTime();
       const pitted = k === stint[1] - 1 && si < last;
-      if (pitted) t += cfg.pit_loss;
+      let loss = 0.0;
+      if (pitted) {
+        loss = si < pitLosses.length ? pitLosses[si] : cfg.pit_loss;
+        t += loss;
+      }
       total += t;
       lapTimes.push(t);
       pitFlags.push(pitted);
+      pitTimes.push(loss);
       laps.push({ lap: car.lapIndex + 1, stint: si, compound: car.compound, age: car.age });
       car.finishLap();
     }
   });
-  return { total, lapTimes, pitFlags, laps };
+  return { total, lapTimes, pitFlags, pitTimes, laps };
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +101,8 @@ export class FieldSimulator {
     this.cfg = cfg;
     const tc = cfg.traffic;
     this.rivals = tc.rivals;
-    this.rivalFree = this.rivals.map(r => simulateRace(r.plan, cfg, r.pace_offset));
+    this.rivalFree = this.rivals.map(r => simulateRace(r.plan, cfg, r.pace_offset,
+      r.wear_delta || [0, 0, 0], r.pit_losses || []));
     const slots = this.rivals.map((_, i) => i + 1);
     slots.splice(tc.our_grid_position - 1, 0, 0);
     this.grid = new Map(slots.map((car, pos) => [car, pos + 1]));
@@ -99,9 +110,10 @@ export class FieldSimulator {
 
   run(plan, record = false) {
     const cfg = this.cfg, tc = cfg.traffic;
-    const free0 = simulateRace(plan, cfg);
+    const free0 = simulateRace(plan, cfg, 0, [0, 0, 0], cfg.our_pit_losses || []);
     const times = [free0.lapTimes, ...this.rivalFree.map(f => f.lapTimes)];
     const pits = [free0.pitFlags, ...this.rivalFree.map(f => f.pitFlags)];
+    const pitCost = [free0.pitTimes, ...this.rivalFree.map(f => f.pitTimes)];
     const n = times.length;
     const start = (tc.start_offsets.length && tc.our_start_offset !== null)
       ? [tc.our_start_offset, ...tc.start_offsets]
@@ -118,7 +130,7 @@ export class FieldSimulator {
       const noTraffic = k === 0 && !tc.lap1_traffic;
       for (const i of order) {
         const pitting = pits[i][k];
-        const onTrack = times[i][k] - (pitting ? cfg.pit_loss : 0.0);
+        const onTrack = times[i][k] - pitCost[i][k];
         const tFree = cum[i] + onTrack;
         let t = tFree;
         if (!noTraffic) {
@@ -145,7 +157,7 @@ export class FieldSimulator {
         }
         ahead.push([t, pitting, onTrack]);
         held[i] = t - tFree;
-        newCum[i] = t + (pitting ? cfg.pit_loss : 0.0);
+        newCum[i] = t + pitCost[i][k];
       }
       trafficLoss += held[0];
       if (record) {

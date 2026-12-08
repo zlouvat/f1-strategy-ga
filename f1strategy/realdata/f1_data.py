@@ -61,6 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from f1strategy.config import Compound, RealRaceSettings
@@ -173,6 +174,17 @@ class RaceData:
     drivers: list[DriverRace]           # sorted by finishing position
     rainfall: bool | None = None        # None = unknown
     notes: list[str] = field(default_factory=list)
+    # Weather on the same clock as laps.LapEndS: columns TimeS, TrackTemp, AirTemp (deg C).
+    weather: pd.DataFrame | None = None
+    # (driver, own lap number) pairs on which the driver was shown blue flags (being lapped).
+    blue_flags: set = field(default_factory=set)
+
+    def track_temp_at(self, times) -> np.ndarray | None:
+        """Track temperature interpolated at times on the LapEndS clock (None if no weather)."""
+        if self.weather is None or self.weather.empty:
+            return None
+        w = self.weather.dropna(subset=["TimeS", "TrackTemp"]).sort_values("TimeS")
+        return np.interp(np.asarray(times, float), w.TimeS.to_numpy(float), w.TrackTemp.to_numpy(float))
 
     # ----- convenience ---------------------------------------------------
     def driver(self, abbreviation: str) -> DriverRace:
@@ -397,9 +409,12 @@ def _load_fastf1(settings: RealRaceSettings) -> RaceData:
         ))
     drivers.sort(key=lambda d: (d.position is None, d.position or 99))
 
-    rainfall = None
+    rainfall, weather = None, None
     try:
-        rainfall = bool(session.weather_data["Rainfall"].any())
+        w = session.weather_data
+        rainfall = bool(w["Rainfall"].any())
+        weather = pd.DataFrame({"TimeS": w["Time"].dt.total_seconds(),        # session time, like LapEndS
+                                "TrackTemp": w["TrackTemp"], "AirTemp": w["AirTemp"]})
     except Exception:
         pass
 
@@ -419,6 +434,7 @@ def _load_fastf1(settings: RealRaceSettings) -> RaceData:
         laps=laps,
         drivers=drivers,
         rainfall=rainfall,
+        weather=weather,
     )
 
 
@@ -641,7 +657,40 @@ def _load_openf1(settings: RealRaceSettings) -> RaceData:
         laps=laps,
         drivers=drivers,
         rainfall=None,
+        weather=_openf1_weather(key, cache_dir),
     )
+
+
+def _epoch(date_series: pd.Series) -> pd.Series:
+    return (pd.to_datetime(date_series, utc=True, errors="coerce") - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds()
+
+
+def _openf1_weather(key: dict, cache_dir: Path) -> pd.DataFrame | None:
+    rows = _openf1_get("weather", key, cache_dir)
+    if not rows:
+        return None
+    w = pd.DataFrame(rows)
+    return pd.DataFrame({"TimeS": _epoch(w["date"]), "TrackTemp": w["track_temperature"], "AirTemp": w["air_temperature"]})
+
+
+def add_blue_flags(settings: RealRaceSettings, data: RaceData) -> None:
+    """Mark the laps on which each driver was shown blue flags (OpenF1 race control).
+
+    Race control numbers messages by the *leader's* lap; a car being lapped is
+    on its own previous lap at that moment, so both laps are marked.
+    """
+    cache_dir = Path(settings.cache_dir)
+    meeting = _find_openf1_meeting(settings, cache_dir)
+    name = OPENF1_SESSION_NAMES.get(str(settings.session).upper(), str(settings.session))
+    sessions = _openf1_get("sessions", {"meeting_key": meeting["meeting_key"], "session_name": name}, cache_dir)
+    if not sessions:
+        return
+    key = {"session_key": sessions[0]["session_key"]}
+    codes = {d["driver_number"]: d["name_acronym"] for d in _openf1_get("drivers", key, cache_dir)}
+    for m in _openf1_get("race_control", key, cache_dir):
+        if str(m.get("flag") or "").upper() == "BLUE" and m.get("driver_number") in codes and m.get("lap_number"):
+            code, lap = codes[m["driver_number"]], int(m["lap_number"])
+            data.blue_flags.update({(code, lap - 1), (code, lap)})
 
 
 # ---------------------------------------------------------------------------
@@ -662,11 +711,10 @@ def load_race(settings: RealRaceSettings, source: str = "auto") -> RaceData:
         raise ValueError("source must be 'auto', 'fastf1' or 'openf1'")
 
     notes: list[str] = []
+    data = None
     if source == "fastf1" or (source == "auto" and fastf1_can_download(settings)):
         try:
             data = _load_fastf1(settings)
-            data.notes.extend(notes)
-            return data
         except DataLoadError as exc:
             if source == "fastf1":
                 raise
@@ -675,7 +723,11 @@ def load_race(settings: RealRaceSettings, source: str = "auto") -> RaceData:
         notes.append("FastF1 needs an F1 TV sign-in to download timing data "
                      "(set F1_USERNAME / F1_PASSWORD); using OpenF1, which serves "
                      "the same official timing data without an account.")
-
-    data = _load_openf1(settings)
+    if data is None:
+        data = _load_openf1(settings)
     data.notes.extend(notes)
+    try:                                   # blue flags come from OpenF1 for either source
+        add_blue_flags(settings, data)
+    except DataLoadError as exc:
+        data.notes.append(f"No blue-flag data ({exc}).")
     return data

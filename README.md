@@ -206,7 +206,7 @@ offline.
 |---|---|
 | **The real field.** The GA's car (the winner's car by default) races every other finisher. Each rival has its fitted free-air pace, its actual stints and its real tyre-set ages. | `realdata/field.py` |
 | **Real lap 1.** Lap 1 is chaos, not strategy, so every car starts with the real order and gaps at the end of lap 1. Pace, tyres, stops and traffic decide from lap 2 on. | real lap-1 times |
-| **Overtaking.** A car stuck behind another builds up "pressure" from its pace advantage, lap after lap. It passes once the pressure reaches a threshold. The threshold is calibrated by replaying the whole race with everyone's real strategy and minimising the error against the real race times. | 1.75 s at Barcelona, 1.0 s at Monza |
+| **Overtaking.** A car stuck behind another builds up "pressure" from its pace advantage, lap after lap. It passes once the pressure reaches a threshold. The threshold is calibrated by replaying the whole race with everyone's real strategy and minimising the error against the real race times. | 1.75 s at Barcelona, 2.0 s at Monza |
 | **Tyre sets.** The GA may only use the sets the driver actually had. Each stint needs its own set, and a used set starts worn. The freshest sets go to the longest stints (the optimal assignment under linear wear). | sets used in the race + a prior for unused new sets |
 | **Tyre model.** Linear wear, plus extra wear while heavy with fuel, plus curvature (wear that accelerates with age), plus a warm-up penalty on cold out-laps for each compound. Beyond the longest real stint, a "cliff" prior applies. | fitted to every clean lap |
 | **Reactive pit rules.** Besides the plan, the GA evolves two rules that can bring the next stop forward: *cover* (a rival close behind pits, so we pit next lap) and *undercut* (stuck behind a car for N laps, so we pit now). | evolved genes |
@@ -251,9 +251,24 @@ pressure passing and tyre-set rules behave exactly as described.
      age) are removed and the model is refitted.
    - **`k`** is the combined effect of fuel burn and track grip. The two
      cannot be separated from lap times alone.
+   - **Blue flags:** laps on which race control showed a driver the blue flag
+     (OpenF1 `race_control`) get a 0/1 term (+0.60 s/lap at Barcelona), so
+     backmarkers' pace is not dragged down by the laps they spent moving over.
+   - **Team tyre wear:** each team gets its own wear deviation per compound,
+     shrunk towards zero by a ridge penalty. Its strength is chosen by 5-fold
+     cross-validation over driver-stints, and "no team effect" is one of the
+     options. Barcelona keeps a small effect (±0.006 s/lap per lap). At Monza
+     the cross-validation chose no team effect.
+   - **Track temperature** (OpenF1 `weather`, per lap) enters as
+     `temp × (°C − mean)`. It is kept only if |estimate| > 2 standard errors.
+     At Monza it was dropped: the temperature fell steadily through the race
+     (correlation −0.95 with lap number), so it cannot be told apart from `k`.
 3. **Pit loss** = real in-lap + out-lap − the model's prediction for those
    laps, as a median over green-flag stops. Grouped by the compound fitted at
-   the stop, the extra loss gives each compound's **warm-up** penalty.
+   the stop, the extra loss gives each compound's **warm-up** penalty. Every
+   rival is charged **its own measured loss for each real stop** (21–40 s
+   in the data). Our car is charged its team's median loss, so slow crews and
+   slow stops are not averaged away.
    **Lap 1:** a line through (grid slot, real lap 1 − model) gives the start
    penalty and the extra time per grid slot.
 4. **Mapping into the simulator:** `wear_rate = deg`, `curvature = curv`,
@@ -270,7 +285,10 @@ report labels each value as measured or prior.
 **Every real top-5 strategy is re-run in the same car, in the same simulated
 race**, so the face-off compares strategies, not cars or luck. The **model
 check** replays the whole race with everybody's real strategy and compares
-each driver's simulated time and position with reality. If the reference
+each driver's simulated time and position with reality. Below it, an **error
+breakdown** splits each driver's error by kind of lap: lap 1, pit laps, SC/VSC
+laps and green-flag running. In both races almost all of the remaining error is
+in green-flag running, so pit stops and the start are not the problem. If the reference
 car's own replay is more than 5 s off, the summary starts with a caution:
 gaps of that size between strategies are within the model's error.
 
@@ -284,50 +302,62 @@ The full output is in `examples/spanish_gp_2024_output.txt` and the plot is
 
 ```
   compound source    offset     deg     curv  warm-up  clean laps  longest stint
-  Soft     fitted    +0.000   0.064  0.00152     0.15         397        26 laps
-  Medium   fitted    +0.125   0.073  0.00000     0.00         371        32 laps
-  Hard     fitted    +0.137   0.071  0.00012     0.94         290        37 laps
+  Soft     fitted    +0.000   0.066  0.00160     0.12         403        26 laps
+  Medium   fitted    +0.172   0.074  0.00000     0.00         373        32 laps
+  Hard     fitted    +0.401   0.045  0.00089     0.54         308        37 laps
   fuel effect on wear    phi = 0.2: a full tank wears tyres 20% faster
-  dirty air              +0.311 s/lap when within 1.5 s of another car (285 laps)
-  pit-stop loss          22.46 s (measured; 42 green-flag stops)
-  lap 1                  start penalty 3.17 s + 0.39 s per grid slot further back
+  dirty air              +0.315 s/lap when within 1.5 s of another car (299 laps)
+  blue flag              +0.601 s/lap when being lapped (61 laps, race-control BLUE flags)
+  track temperature      +0.0193 +- 0.0094 s/lap per degC (kept)
+  team tyre wear         shrinkage lambda 10000 (5-fold CV); team deviations -0.005 to +0.006
+  pit-stop loss          22.50 s (measured; 42 green-flag stops, range 21.0-30.5 s)
+                         rivals: each real stop's measured loss; VER's car (Red Bull Racing): 22.02 s
+  lap 1                  start penalty 2.85 s + 0.42 s per grid slot further back
   overtaking             a car must build up 1.75 s of pace advantage to pass
 Tyre sets available to VER's car: S new, S(3 laps), M new, M new, H new, H new
 
-Plan:       S18 -> M24 -> M24  (2 stops, pit lap 18, 42)
-Pit rules:  undercut after 1 laps stuck if our stop is <= 6 laps away
-Race time:  1:28:15.779 (5295.779 s), finishes P1, 1.8 s lost in traffic
-Brute force: 33414 plans checked, same best plan -> GA +0.000 s
+Plan:       M20 -> S21 -> M25  (2 stops, pit lap 20, 41)
+Pit rules:  cover a rival <= 3 s behind if our stop is <= 2 laps away
+Race time:  1:28:14.005 (5294.005 s), finishes P1, 1.2 s lost in traffic
+Brute force: 33414 plans checked. Best: S19 -> M23 -> M24  1:28:13.704  -> GA +0.301 s
 
 Strategy face-off: every strategy driven by VER's car, against the real field
-  GA best                          1:28:15.779      P1        --
-  RUS's  S15* -> M21 -> H30        1:28:24.526      P2     +8.75
-  VER's  S17* -> M27 -> S22        1:28:26.144      P2    +10.37
-  NOR's  S23 -> M24 -> S19*        1:28:27.129      P2    +11.35
+  GA best                          1:28:14.005      P1        --
+  VER's  S17* -> M27 -> S22        1:28:21.675      P1     +7.67
+  RUS's  S15* -> M21 -> H30        1:28:23.276      P2     +9.27
+  LEC's  S24 -> M23 -> S19*        1:28:25.685      P2    +11.68
 
 Model check: the whole race replayed with everyone's REAL strategy
   driver    real   sim     real time     simulated     error
-  NOR         P2    P1   1:28:22.446   1:28:22.951    +0.50s
-  VER         P1    P2   1:28:20.227   1:28:26.144    +5.92s
-  HAM         P3    P4   1:28:38.017   1:28:34.653    -3.36s
-  LEC         P5    P5   1:28:42.936   1:28:38.331    -4.61s
-  mean absolute error over all lead-lap finishers: 5.5 s
+  VER         P1    P1   1:28:20.227   1:28:20.113    -0.11s
+  NOR         P2    P2   1:28:22.446   1:28:22.563    +0.12s
+  HAM         P3    P3   1:28:38.017   1:28:29.035    -8.98s
+  LEC         P5    P4   1:28:42.936   1:28:39.980    -2.96s
+  mean absolute error over all lead-lap finishers: 3.8 s
+
+  Where the error comes from (simulated - real, s, summed over each kind of lap):
+  driver       lap 1  pit laps    SC/VSC     green     other     total
+  VER          +0.00     +0.01     +0.00     -0.12     +0.00     -0.11
+  HAM          +0.00     +0.43     +0.00     -9.41     +0.00     -8.98
 ```
 
 **Reading it.** The GA agrees with the teams on a two-stop race. It starts on
-the new Soft and saves the used one. In this race's data the Hard is no
-faster than the Medium as both age, so the GA never uses it; only Russell ran
-one. The GA's plan wins the simulated race. But the model replays
-Verstappen's own race 5.9 s slow, mostly time lost in simulated traffic, so
-much of the 10 s gap to his real plan is within the model's error. The summary
-says exactly that.
+a new Medium and runs the new Soft in the middle stint, when the car is
+lighter. Brute force finds a plan 0.3 s quicker, S19 → M23 → M24, which starts
+on the Soft like the teams did. So the GA found a near-tie, not the exact
+optimum. The model now replays Verstappen's own race within 0.1 s; it was
+5.9 s before per-stop pit losses, team wear and the blue-flag term were added.
+That makes the GA's 7.7 s gain over his real plan larger than the model's
+error for his car. The error breakdown shows where the rest of the error is:
+Hamilton is 9 s off, all of it on green-flag laps. That points to pace the
+model gives him rather than to his stops.
 
-**`--event Monza`** is a stronger result. The model replays Leclerc's win
-within 2.3 s and gets the top five in the right order. The GA picks a
-one-stop (M18 → H35, the brute-force optimum) that is 1.5 s quicker than
-Leclerc's real M15 → H38. The McLarens' and Hamilton's two-stop plans come out
-about 10–11 s slower in the same car. In this race's data the Hard was 0.48
-s/lap quicker than the Medium when new.
+**`--event Monza`** replays Leclerc's win within 1.0 s, with a mean error of
+3.2 s over the field. The GA picks a one-stop (M21 → H32, the brute-force
+optimum) that is 3.2 s quicker than Leclerc's real M15 → H38. Sainz's real
+M19 → H34 is almost the same plan and only 0.35 s slower. The McLarens' and
+Hamilton's two-stop plans come out 13–14 s slower in the same car. In this
+race's data the Hard was 0.43 s/lap quicker than the Medium when new.
 
 **Pit rules.** In both races the GA evolves active rules, but they never fire:
 the evolved plan already keeps the car out of trouble. The tests show both

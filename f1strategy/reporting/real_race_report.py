@@ -139,9 +139,29 @@ def print_calibration(cal: Calibration, cfg: RaceConfig, data: RaceData,
           f"{abs(k) * (data.total_laps - 1):.1f} s from lap 1 to the end)")
     print(f"  dirty air              +{cal.dirty_air:.3f} s/lap when within 1.5 s of another car "
           f"({cal.dirty_air_laps} laps)")
+    if cal.blue_flag_laps:
+        print(f"  blue flag              {cal.blue_flag:+.3f} s/lap when being lapped "
+              f"({cal.blue_flag_laps} laps, race-control BLUE flags)")
+    if cal.track_temp_se:
+        verdict = ("kept" if cal.track_temp_kept else "left out: not clearly non-zero (|est| < 2 SE)")
+        print(f"  track temperature      {cal.track_temp:+.4f} +- {cal.track_temp_se:.4f} s/lap per degC "
+              f"({verdict}; correlation with lap number {cal.temp_lap_corr:+.2f})")
+    if cal.team_cv:
+        if cal.team_lambda >= 1e8:
+            print("  team tyre wear         none: 5-fold cross-validation preferred every team wearing "
+                  "like the field")
+        else:
+            spread = [v for w in cal.team_wear.values() for v in w.values()]
+            print(f"  team tyre wear         shrinkage lambda {cal.team_lambda:g} (5-fold CV); "
+                  f"team deviations {min(spread):+.3f} to {max(spread):+.3f} s/lap per lap")
     samples = cal.pit_loss_samples
     extra = f"; {len(samples)} green-flag stops, range {min(samples):.1f}-{max(samples):.1f} s" if samples else ""
     print(f"  pit-stop loss          {cal.pit_loss:.2f} s ({cal.pit_loss_source}{extra})")
+    if cal.team_pit:
+        team = cal.team_of.get(cal.reference_driver)
+        ours = cfg.pit_loss
+        print(f"                         rivals: each real stop's measured loss; {cal.reference_driver}'s car "
+              f"({team}): {ours:.2f} s (team median vs field median {cal.field_pit:.2f} s)")
     print(f"  lap 1                  start penalty {cal.start_penalty:.2f} s ({cal.start_penalty_source}) "
           f"+ {cal.grid_gap:.2f} s per grid slot further back ({cal.grid_gap_source})")
     print(f"  reference car          {cal.reference_driver}: base lap {cfg.base_lap_time:.3f} s "
@@ -237,6 +257,45 @@ def print_comparison(rows: list[RealComparison], ours: OurRace, cal: Calibration
             print(f"  {d.abbreviation:<8}{'P' + str(d.position):>6}{'P' + str(row.sim_position):>6}"
                   f"{fmt_time(d.race_time):>14}{fmt_time(row.sim_time):>14}{row.sim_time - d.race_time:>+9.2f}s")
         print(f"  mean absolute error over all lead-lap finishers: {field.mae:.1f} s")
+        print_error_breakdown(field, data, max(len(rows), 8))
+
+
+def error_breakdown(row, data: RaceData) -> dict[str, float] | None:
+    """Split one driver's replay error (simulated - real, s) by kind of lap.
+
+    lap 1 | pit in/out laps | neutralised laps (SC/VSC) | green-flag running | other
+    ("other" = laps without a real time, plus the start offset). Lets us see
+    where the remaining error comes from rather than guess.
+    """
+    d = row.driver
+    if d.race_time is None or not row.sim_laps:
+        return None
+    laps = data.laps[data.laps["Driver"] == d.abbreviation].set_index("LapNumber")
+    neutral = {lap for laps_ in data.neutralised_laps().values() for lap in laps_}
+    out = {"lap 1": 0.0, "pit laps": 0.0, "SC/VSC": 0.0, "green": 0.0}
+    for n, sim in enumerate(row.sim_laps, start=1):
+        if n not in laps.index or laps.at[n, "LapTimeS"] != laps.at[n, "LapTimeS"]:   # missing / NaN
+            continue
+        lap = laps.loc[n]
+        key = ("lap 1" if n == 1 else "pit laps" if bool(lap["PitIn"]) or bool(lap["PitOut"])
+               else "SC/VSC" if n in neutral else "green")
+        out[key] += sim - float(lap["LapTimeS"])
+    out["other"] = (row.sim_time - d.race_time) - sum(out.values())
+    return out
+
+
+def print_error_breakdown(field: FieldSetup, data: RaceData, n: int) -> None:
+    rows = [(r.driver.abbreviation, error_breakdown(r, data)) for r in field.check[:n]]
+    rows = [(code, b) for code, b in rows if b]
+    if not rows:
+        return
+    keys = list(rows[0][1])
+    print("\n  Where the error comes from (simulated - real, s, summed over each kind of lap):")
+    print(f"  {'driver':<8}" + "".join(f"{k:>10}" for k in keys) + f"{'total':>10}")
+    for code, b in rows:
+        print(f"  {code:<8}" + "".join(f"{b[k]:>+10.2f}" for k in keys) + f"{sum(b.values()):>+10.2f}")
+    mean_abs = {k: sum(abs(b[k]) for _, b in rows) / len(rows) for k in keys}
+    print(f"  {'mean |e|':<8}" + "".join(f"{mean_abs[k]:>10.2f}" for k in keys))
 
 
 # ---------------------------------------------------------------------------
