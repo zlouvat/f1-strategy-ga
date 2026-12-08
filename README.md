@@ -202,14 +202,14 @@ offline.
 
 ### What the simulation includes
 
-| Feature | Where it comes from |
-|---|---|
-| **The real field.** The GA's car (the winner's car by default) races every other finisher. Each rival has its fitted free-air pace, its actual stints and its real tyre-set ages. | `realdata/field.py` |
-| **Real lap 1.** Lap 1 is chaos, not strategy, so every car starts with the real order and gaps at the end of lap 1. Pace, tyres, stops and traffic decide from lap 2 on. | real lap-1 times |
-| **Overtaking.** A car stuck behind another builds up "pressure" from its pace advantage, lap after lap. It passes once the pressure reaches a threshold. The threshold is calibrated by replaying the whole race with everyone's real strategy and minimising the error against the real race times. | 1.75 s at Barcelona, 2.0 s at Monza |
-| **Tyre sets.** The GA may only use the sets the driver actually had. Each stint needs its own set, and a used set starts worn. The freshest sets go to the longest stints (the optimal assignment under linear wear). | sets used in the race + a prior for unused new sets |
-| **Tyre model.** Linear wear, plus extra wear while heavy with fuel, plus curvature (wear that accelerates with age), plus a warm-up penalty on cold out-laps for each compound. Beyond the longest real stint, a "cliff" prior applies. | fitted to every clean lap |
-| **Reactive pit rules.** Besides the plan, the GA evolves two rules that can bring the next stop forward: *cover* (a rival close behind pits, so we pit next lap) and *undercut* (stuck behind a car for N laps, so we pit now). | evolved genes |
+| Feature                                                                                                                                                                                                                                                                                              | Where it comes from                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| **The real field.** The GA's car (the winner's car by default) races every other finisher. Each rival has its fitted free-air pace, its actual stints and its real tyre-set ages.                                                                                                                    | `realdata/field.py`                                 |
+| **Real lap 1.** Lap 1 is chaos, not strategy, so every car starts with the real order and gaps at the end of lap 1. Pace, tyres, stops and traffic decide from lap 2 on.                                                                                                                             | real lap-1 times                                    |
+| **Overtaking.** A car stuck behind another builds up "pressure" from its pace advantage, lap after lap. It passes once the pressure reaches a threshold. The threshold is calibrated by replaying the whole race with everyone's real strategy and minimising the error against the real race times. | 1.75 s at Barcelona, 2.0 s at Monza                 |
+| **Tyre sets.** The GA may only use the sets the driver actually had. Each stint needs its own set, and a used set starts worn. The freshest sets go to the longest stints (the optimal assignment under linear wear).                                                                                | sets used in the race + a prior for unused new sets |
+| **Tyre model.** Linear wear, plus extra wear while heavy with fuel, plus curvature (wear that accelerates with age), plus a warm-up penalty on cold out-laps for each compound. Beyond the longest real stint, a "cliff" prior applies.                                                              | fitted to every clean lap                           |
+| **Reactive pit rules.** Besides the plan, the GA evolves two rules that can bring the next stop forward: _cover_ (a rival close behind pits, so we pit next lap) and _undercut_ (stuck behind a car for N laps, so we pit now).                                                                      | evolved genes                                       |
 
 Not included: safety cars and VSCs, retirements, driver errors and tyre
 management. The report says this in its caveat.
@@ -240,11 +240,12 @@ pressure passing and tyre-set rules behave exactly as described.
    - **Driver terms** take car speed out of the compound estimates.
    - **Dirty air:** laps that crossed the line within 1.5 s of another car
      get a 0/1 term (0.31 s/lap at Barcelona, 0.09 s/lap at Monza). So each
-     driver's pace is *free-air* pace, and the traffic simulation adds the
+     driver's pace is _free-air_ pace, and the traffic simulation adds the
      traffic back. Dropping those laps instead would bias drivers who spent
      long spells following, so they are kept.
-   - **W(φ)** is fuel-weighted tyre age: each lap counts `1 + φ × fuel
-     fraction`. φ enters the model non-linearly, so it is *profiled*. The
+   - **W(φ)** is fuel-weighted tyre age: each lap counts
+     `1 + φ × fuel fraction`. φ enters the model non-linearly, so it is
+     _profiled_. The
      model is refitted for φ = 0, 0.1, …, 1 and the φ with the smallest error
      is kept.
    - **Curvature** terms that come out negative (tyres getting faster with
@@ -364,6 +365,7 @@ the evolved plan already keeps the car out of trouble. The tests show both
 rules firing in hand-built situations (`tests/test_realism.py`).
 
 The plot has three panels:
+
 - **GA fitness progress.**
 - **The calibrated tyre model.** Laps are corrected for car pace, fuel and
   dirty air, so each compound's curve can be seen against the laps it was
@@ -418,7 +420,7 @@ Our car races 9 rivals with fictional names. Each rival has its own car pace,
 a grid slot and a fixed strategy (`DEFAULT_RIVALS` in `f1strategy/config.py`). The rivals
 use a realistic mix of one- and two-stop plans.
 
-The simulator first computes every car's *clean-air* lap times. It then
+The simulator first computes every car's _clean-air_ lap times. It then
 replays the race lap by lap, in track order, and applies three traffic rules
 (`TrafficConfig`):
 
@@ -492,6 +494,7 @@ it merges stints that are too short, merges or splits stints to get a legal
 count, and rebalances lengths to the exact distance.
 
 **Simulator (per lap):** the clean-air lap time is the sum of:
+
 - the base lap time, plus the car's pace offset (for rivals)
 - the compound's pace offset
 - accumulated wear
@@ -501,7 +504,7 @@ count, and rebalances lengths to the exact distance.
 - minus track evolution
 - the pit loss, on in-laps only
 
-The traffic rules (see *Racing against other cars*) then add any time lost
+The traffic rules (see _Racing against other cars_) then add any time lost
 behind other cars.
 
 Wear builds up faster while the car is heavy with fuel. Softs are fastest when
@@ -509,6 +512,7 @@ new, but they wear the most and hit the cliff earliest. All modelling
 assumptions are documented at the top of `f1strategy/config.py`.
 
 **GA:**
+
 - **Selection:** tournament selection, size 3.
 - **Elitism:** the best 2 strategies pass unchanged to the next generation.
 - **Lap-cut crossover:** both parents are cut at the same race lap and their
@@ -603,18 +607,17 @@ uses them (search for "Background").
 
 ### Class material (DCS340)
 
-| Resource | What I took from it | Where in the code |
-|---|---|---|
-| **8-Queens EA** (class exercise) | The generational loop: evaluate, keep the best individual (elitism), select parents, cross over, mutate. Its single-point crossover (`parent1[:cut] + parent2[cut:]`) became the lap-cut crossover, with the cut measured in race laps. | `core/genetic_algorithm.py`: `GeneticAlgorithm.run`, `lap_cut_crossover` |
-| **Continuous-landscape EA** (class exercise) | Tournament selection: pick random individuals and keep the best. The class version uses 2 contenders; this project uses `tournament_size` (default 3) and the lowest race time wins. | `core/genetic_algorithm.py`: `tournament_select` |
-| **De Jong's unified EA framework**, as used in my [object-oriented maze solver](https://github.com/zlouvat/Object-Oriented-Programming---Evolutionary-Algorithms) | Keep representation, fitness and population dynamics in separate parts, so the GA treats fitness as a black box. | `core/strategy.py` (representation), `core/simulator.py` (fitness), `core/genetic_algorithm.py` (population) |
-| **Classic optimization unit** ([Optimizations-Portfolio](https://github.com/zlouvat/Optimizations-Portfolio)) | "Guess and check" as a baseline you can trust, and the reason gradient methods don't fit here: they need a smooth function of continuous variables, and a strategy is made of whole laps and tyre choices. | `core/search.py`: `exhaustive_search` |
+| Resource                                                                                                                                                          | What I took from it                                                                                                                                                                                                                                                                                              | Where in the code                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **8-Queens EA** (class exercise)                                                                                                                                  | The generational loop: evaluate, keep the best individual (elitism), select parents, cross over, mutate. Its single-point crossover (`parent1[:cut] + parent2[cut:]`) became the lap-cut crossover, with the cut measured in race laps because if we used the exact same crossover it would misalign lap counts. | `core/genetic_algorithm.py`: `GeneticAlgorithm.run`, `lap_cut_crossover`                                     |
+| **Continuous-landscape EA** (class exercise)                                                                                                                      | Tournament selection: pick random individuals and keep the best. The continuous landscape version uses 2 contenders; this uses `tournament_size` (default 3) and the lowest race time wins, very similar structure.                                                                                              | `core/genetic_algorithm.py`: `tournament_select`                                                             |
+| **De Jong's unified EA framework**, as used in my [object-oriented maze solver](https://github.com/zlouvat/Object-Oriented-Programming---Evolutionary-Algorithms) | Keep representation, fitness and population dynamics in separate parts, so the GA treats fitness as a separate black box. This was the topic of my class presentation: essentially, OOP.                                                                                                                                         | `core/strategy.py` (representation), `core/simulator.py` (fitness), `core/genetic_algorithm.py` (population) |
 
 ### Paper
 
 - Andrea Bonomi, Evelyn Turri, and Giovanni Iacca. 2023. **Evolutionary F1
-  Race Strategy.** In *Genetic and Evolutionary Computation Conference
-  Companion (GECCO '23 Companion)*, Lisbon, Portugal. ACM.
+  Race Strategy.** In _Genetic and Evolutionary Computation Conference
+  Companion (GECCO '23 Companion)_, Lisbon, Portugal. ACM.
   [doi:10.1145/3583133.3596349](https://doi.org/10.1145/3583133.3596349) ·
   [code](https://github.com/bonom/Evolutionary-F1-Race-Strategy)
 
@@ -628,7 +631,7 @@ from Pirelli. What this project takes from it:
   evolution.
 - **Fuel effect of about 0.03 s per kg.** The default `fuel_time_per_kg` in
   `config.py`. They cite it from the Royal Academy of Engineering (2010),
-  *Formula One Race Strategy*. In real-race mode this value is fitted from the
+  _Formula One Race Strategy_. In real-race mode this value is fitted from the
   data instead.
 - **Mutation moves.** Change a compound, remove a pit stop, add a pit stop
   (`mutate_compound`, `mutate_remove_pit`, `mutate_add_pit`). This project
@@ -639,14 +642,14 @@ from Pirelli. What this project takes from it:
 
 Where this project does things differently:
 
-| | Bonomi et al. (2023) | This project |
-|---|---|---|
-| Genotype | per-lap arrays: compound, fuel load, pit stop | list of stints (compound, laps) + two pit rules |
-| Illegal plans | kept, with a dynamic penalty on fitness | fixed by `repair()` |
-| Crossover | swaps the starting fuel load only (crossover on tyres and pit stops gave infeasible plans) | lap-cut crossover on the plan, then repair |
-| Data | F1 2021 game telemetry; Pirelli tyre parameters | real lap times from FastF1 / OpenF1, fitted per race |
-| Rivals | single car | the real field, with traffic and overtaking |
-| Weather and fuel | rain forecast per lap; fuel load is evolved | dry races only; fixed starting fuel |
+|                  | Bonomi et al. (2023)                                                                       | This project                                         |
+| ---------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Genotype         | per-lap arrays: compound, fuel load, pit stop                                              | list of stints (compound, laps) + two pit rules      |
+| Illegal plans    | kept, with a dynamic penalty on fitness                                                    | fixed by `repair()`                                  |
+| Crossover        | swaps the starting fuel load only (crossover on tyres and pit stops gave infeasible plans) | lap-cut crossover on the plan, then repair           |
+| Data             | F1 2021 game telemetry; Pirelli tyre parameters                                            | real lap times from FastF1 / OpenF1, fitted per race |
+| Rivals           | single car                                                                                 | the real field, with traffic and overtaking          |
+| Weather and fuel | rain forecast per lap; fuel load is evolved                                                | dry races only; fixed starting fuel                  |
 
 ### Data and tools
 
