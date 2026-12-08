@@ -599,6 +599,30 @@ it on the slower Hard tires for most of the race.
   `patience` or a larger population usually fix this.
 - Make fuel load a gene, or add safety cars or rain.
 
+## About this project: my process
+
+### Design choices
+
+When I was designing this project, I decided to start with the tire model, as this was the only piece I did not have when it came to modeling lap time. The paper I highlight used tire data from Pirelli themselves, which I would never have access to. With this data being locked, the tire model was crucial for recreating this paper with a GA, as getting close with a fit tire model is the best way to mimic the paper. Following this, I decided to start simple by using the test track that F1 used this year, Bahrain, and apply the fitted tire model to a basic set of cars, no weather, no track temps, just a simple circuit with tires, and a basic slipstream measure including the overtake mode cars get when within 1 second of the leading car. After this, I explored adding more of the data available with FastF1, which added weather, track temps, other real cars, their strategies, red flags, yellow flags, blue flags. This allowed me to estimate and get very close to real life track times.
+
+### What I investigated
+
+One major thing that I tried to understand better is what impacts an F1 race. The obvious is the pit stops, and when is the perfect time to do them. But adding things such as reactionary pit strategy, by pitting based on how your position has changed to better suit a different strategy. I have experimented with this a bit by adding traffic to the model, where if traffic impacts just before the pit window, the car will come in based on a certain time lost measure. I learned that adding this doesn't help the individual who lost time to win the race, it essentially helps them recover the lost time in the best way possible to get the best possible outcome.
+
+### Resources and class ideas I drew on
+
+I drew on the basic principles of genetic algorithms with the ideas of elitism, tournament selection, mutation, and crossover. Obviously I had to adjust a few of them to better fit the situation, such as crossover, where we have to replace at the exact same time in the race, which presents an interesting problem with crossover where most tire strategies will align with each other, meaning the same tire type. For most of the genetic model, and the philosophy behind it came from the paper itself, Bonomi et al., _Evolutionary F1 Race Strategy_, where I had to model the tires to almost follow Pirelli's data, however I obviously used real data instead of the F1 video game data.
+
+### Use of generative AI
+
+**Where GenAI helped:**
+
+GenAI developed the code structure, applying my ideas and translating them to code, the file structure, creating the whole website and video replays, it also helped me find the F1 data, as it parsed the FastF1 data I presented it with and understand how we can apply the available data to the GA to get closer to real life times.
+
+**Where I directed or verified the work:**
+
+I found the paper, and directed GenAI to model the tire model off of the real life data from FastF1 using the 2024 data. I then proceeded to research different strategies I can apply the GA to, which ended up being Pit strategy to simplify the approach to all cars. I worked back and forth with AI to add more to the model (weather, track temps, track incidents), verifying against real life times to understand the discrepancy between my tire model and different parameters in the GA.
+
 ## Resources and references
 
 This section lists what I studied for this project and where each idea shows
@@ -611,7 +635,7 @@ uses them (search for "Background").
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **8-Queens EA** (class exercise)                                                                                                                                  | The generational loop: evaluate, keep the best individual (elitism), select parents, cross over, mutate. Its single-point crossover (`parent1[:cut] + parent2[cut:]`) became the lap-cut crossover, with the cut measured in race laps because if we used the exact same crossover it would misalign lap counts. | `core/genetic_algorithm.py`: `GeneticAlgorithm.run`, `lap_cut_crossover`                                     |
 | **Continuous-landscape EA** (class exercise)                                                                                                                      | Tournament selection: pick random individuals and keep the best. The continuous landscape version uses 2 contenders; this uses `tournament_size` (default 3) and the lowest race time wins, very similar structure.                                                                                              | `core/genetic_algorithm.py`: `tournament_select`                                                             |
-| **De Jong's unified EA framework**, as used in my [object-oriented maze solver](https://github.com/zlouvat/Object-Oriented-Programming---Evolutionary-Algorithms) | Keep representation, fitness and population dynamics in separate parts, so the GA treats fitness as a separate black box. This was the topic of my class presentation: essentially, OOP.                                                                                                                                         | `core/strategy.py` (representation), `core/simulator.py` (fitness), `core/genetic_algorithm.py` (population) |
+| **De Jong's unified EA framework**, as used in my [object-oriented maze solver](https://github.com/zlouvat/Object-Oriented-Programming---Evolutionary-Algorithms) | Keep representation, fitness and population dynamics in separate parts, so the GA treats fitness as a separate black box. This was the topic of my class presentation: essentially, OOP.                                                                                                                         | `core/strategy.py` (representation), `core/simulator.py` (fitness), `core/genetic_algorithm.py` (population) |
 
 ### Paper
 
