@@ -16,6 +16,42 @@ The project has two modes:
   with traffic and overtaking, using hand-picked tire numbers. It needs only
   the standard library.
 
+## Contents
+
+New here? [About this project: my process](#about-this-project-my-process)
+tells the story of how the project was built, and
+[Quick start](#quick-start) gets it running.
+
+- [Quick start](#quick-start)
+- [Project structure](#project-structure)
+- [3D race replay (videos on the project page)](#3d-race-replay-videos-on-the-project-page)
+- [The Strategy Lab (interactive project page)](#the-strategy-lab-interactive-project-page)
+- [Real-race mode (FastF1 data)](#real-race-mode-fastf1-data)
+  - [Install and run](#install-and-run)
+  - [What the simulation includes](#what-the-simulation-includes)
+  - [Pipeline](#pipeline)
+  - [How the model is calibrated from the data](#how-the-model-is-calibrated-from-the-data)
+  - [How the comparison is made fair, and how good the model is](#how-the-comparison-is-made-fair-and-how-good-the-model-is)
+  - [Example output (2024 Spanish GP, FastF1 data)](#example-output-2024-spanish-gp-fastf1-data)
+- [Synthetic mode](#synthetic-mode)
+  - [Running](#running)
+- [The track: Bahrain International Circuit](#the-track-bahrain-international-circuit)
+- [Racing against other cars](#racing-against-other-cars)
+- [Interactive race report](#interactive-race-report)
+- [Design summary](#design-summary)
+- [Example output (python run_synthetic.py --exhaustive)](#example-output-python-run_syntheticpy---exhaustive)
+- [Things to try / extensions](#things-to-try--extensions)
+- [About this project: my process](#about-this-project-my-process)
+  - [Design choices](#design-choices)
+  - [What I investigated](#what-i-investigated)
+  - [Resources and class ideas I drew on](#resources-and-class-ideas-i-drew-on)
+  - [Use of generative AI](#use-of-generative-ai)
+- [Resources and references](#resources-and-references)
+  - [Class material (DCS340)](#class-material-dcs340)
+  - [Paper](#paper)
+  - [Articles on F1 race strategy](#articles-on-f1-race-strategy)
+  - [Data and tools](#data-and-tools)
+
 ## Quick start
 
 Run all commands in a terminal opened in the project folder. In VS Code, use

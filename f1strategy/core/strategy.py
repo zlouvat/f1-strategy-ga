@@ -409,6 +409,10 @@ def repair(strategy: Strategy, cfg: RaceConfig, rng: random.Random) -> Strategy:
     and add a dynamic penalty to their fitness. This project repairs every
     child instead, so the simulator only ever scores legal plans.
     """
+
+    # Reflection: this is my approach to the problem the paper solved with a
+    # penalty. Instead of keeping illegal strategies and penalizing them (or
+    # just throwing them away), we repair them to make them legal.
     stints = [Stint(s.compound, s.laps) for s in strategy if s.laps > 0]
     if not stints:
         stints = [Stint(rng.choice(cfg.compounds), cfg.total_laps)]

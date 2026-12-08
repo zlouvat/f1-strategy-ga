@@ -179,6 +179,12 @@ def simulate_race(
     gives each stop its own cost (default: ``cfg.pit_loss``) -- used for real
     rivals. The strategy must cover the race distance.
     """
+
+    # Reflection: switching from the hand-picked Bahrain numbers to a tire model
+    # fitted to real races made the simulator fit real life much better. The
+    # goal of the simulator is to get as close to real life as possible, so the
+    # GA optimizes something meaningful, and the best way to do that is to add
+    # as much real data as possible that benefits the simulator.
     if sum(s.laps for s in strategy) != cfg.total_laps:
         raise ValueError(
             f"Strategy covers {sum(s.laps for s in strategy)} laps, "

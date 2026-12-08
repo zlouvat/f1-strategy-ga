@@ -146,6 +146,10 @@ def lap_cut_crossover(
     tyres and pit stops gave infeasible plans, so they cross over only the
     fuel load. Cutting in laps (then repairing) avoids that problem.
     """
+
+    # Reflection: this is where, as I said in the README, we have to cut both
+    # parents at the exact same point in the race, so that the laps actually
+    # match up and every child still covers the full race distance.
     c = rng.randint(1, cfg.total_laps - 1)
     child1 = _slice_laps(a, 0, c) + _slice_laps(b, c, cfg.total_laps)
     child2 = _slice_laps(b, 0, c) + _slice_laps(a, c, cfg.total_laps)
