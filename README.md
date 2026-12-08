@@ -675,6 +675,24 @@ Where this project does things differently:
 | Rivals           | single car                                                                                 | the real field, with traffic and overtaking          |
 | Weather and fuel | rain forecast per lap; fuel load is evolved                                                | dry races only; fixed starting fuel                  |
 
+### Articles on F1 race strategy
+
+- **"Strategically speaking: F1 strategy explained with Tom McCullough."**
+  Aston Martin Aramco F1 Team.
+  [astonmartinf1.com](https://www.astonmartinf1.com/en-GB/news/feature/strategically-speaking-f1-strategy-explained-with-tom-mccullough)
+  The team's Performance Director goes through the main variables a team
+  weighs when planning a race strategy. This is the background for what the
+  simulator models and what it leaves out (see *What the simulation
+  includes*).
+- **Gemma Hatton, "How Track Surface & Temperature Impact F1 Race Strategy."**
+  Catapult, March 2024.
+  [catapult.com](https://www.catapult.com/blog/race-strategy-f1-track-surface)
+  How track surface and temperature change tyre degradation, and how
+  strategists feed per-compound degradation curves into simulations to choose
+  the number of stops and the compound order. In this project that is the
+  per-compound tyre model fitted in `realdata/calibration.py`, the
+  track-temperature term, and track evolution in `core/simulator.py`.
+
 ### Data and tools
 
 - [FastF1](https://github.com/theOehrly/Fast-F1) and
