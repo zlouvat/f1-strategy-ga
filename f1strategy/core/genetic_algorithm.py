@@ -27,6 +27,21 @@ Overview of one generation
 The run stops after ``generations`` generations, or earlier if the best race
 time has not improved by at least ``min_improvement`` seconds for ``patience``
 generations (a plateau).
+
+Background (where the ideas come from; full list in README "References")
+-----------------------------------------------------------------------
+* DCS340 class exercises: the generational loop with elitism follows the
+  8-Queens EA (which keeps its single best board each generation), and
+  tournament selection follows the continuous-landscape EA (a tournament of
+  2; here the size is ``tournament_size``, default 3). The 8-Queens EA's
+  single-point crossover is the starting point for the lap-cut crossover.
+* De Jong's unified EA framework, which I used for my object-oriented maze
+  solver in this class: keep the representation, the fitness evaluation and
+  the population dynamics separate. Here that is strategy.py, simulator.py
+  and this module, and the GA only sees the fitness function.
+* Bonomi, Turri & Iacca, "Evolutionary F1 Race Strategy" (GECCO '23
+  Companion): their mutations change a compound, remove a pit stop or add
+  one; the same three moves appear below, plus moving a pit stop.
 """
 
 from __future__ import annotations
@@ -124,6 +139,12 @@ def lap_cut_crossover(
     If ``c`` falls inside a stint, the junction becomes a pit stop. A very
     short leftover piece is cleaned up by ``repair`` (merged into a neighbour),
     which also re-assigns the tyre sets.
+
+    Background: this is the single-point crossover from the class 8-Queens EA
+    (``parent1[:cut] + parent2[cut:]``), except that the cut is a race lap
+    instead of a list index. Bonomi et al. (2023) report that crossover on
+    tyres and pit stops gave infeasible plans, so they cross over only the
+    fuel load. Cutting in laps (then repairing) avoids that problem.
     """
     c = rng.randint(1, cfg.total_laps - 1)
     child1 = _slice_laps(a, 0, c) + _slice_laps(b, c, cfg.total_laps)
@@ -245,7 +266,12 @@ class GeneticAlgorithm:
         return Individual(plan, random_policy(self.rng) if self.reactive else NO_POLICY)
 
     def tournament_select(self, population: list[Individual], fitnesses: list[float]) -> Individual:
-        """Pick ``tournament_size`` individuals at random; return the fastest."""
+        """Pick ``tournament_size`` individuals at random; return the fastest.
+
+        Same idea as ``select_parents`` in the class continuous-landscape EA
+        (best of 2 random individuals), generalised to k contenders and to
+        minimisation (lower race time wins).
+        """
         contenders = self.rng.sample(range(len(population)), self.ga_cfg.tournament_size)
         winner = min(contenders, key=lambda i: fitnesses[i])
         return population[winner]

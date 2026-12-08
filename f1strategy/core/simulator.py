@@ -38,6 +38,12 @@ Free-air lap-time model (see config.py and calibration.py):
 
 ``age`` is the number of laps the current set has already completed
 (including laps from before the race for a used set).
+
+Background: writing a lap time as a base time plus separate losses (compound,
+tyre wear, fuel, pit stop) is the fitness model in Bonomi et al. (2023),
+Eq. 1, which they take from the Royal Academy of Engineering's "Formula One
+Race Strategy" (2010). This project adds terms for traffic, warm-up, the
+standing start and track evolution.
 """
 
 from __future__ import annotations

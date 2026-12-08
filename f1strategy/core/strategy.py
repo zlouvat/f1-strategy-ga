@@ -404,6 +404,10 @@ def repair(strategy: Strategy, cfg: RaceConfig, rng: random.Random) -> Strategy:
          (the F1 rule for a dry race), and no more stints on a compound than
          there are sets of it in the inventory.
       7. Hand out the tyre sets (fills in each stint's ``age``).
+
+    Background: Bonomi et al. (2023) keep illegal strategies in the population
+    and add a dynamic penalty to their fitness. This project repairs every
+    child instead, so the simulator only ever scores legal plans.
     """
     stints = [Stint(s.compound, s.laps) for s in strategy if s.laps > 0]
     if not stints:

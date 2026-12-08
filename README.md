@@ -595,6 +595,69 @@ it on the slower Hard tires for most of the race.
   `patience` or a larger population usually fix this.
 - Make fuel load a gene, or add safety cars or rain.
 
+## Resources and references
+
+This section lists what I studied for this project and where each idea shows
+up in the code. The same sources are noted in comments next to the code that
+uses them (search for "Background").
+
+### Class material (DCS340)
+
+| Resource | What I took from it | Where in the code |
+|---|---|---|
+| **8-Queens EA** (class exercise) | The generational loop: evaluate, keep the best individual (elitism), select parents, cross over, mutate. Its single-point crossover (`parent1[:cut] + parent2[cut:]`) became the lap-cut crossover, with the cut measured in race laps. | `core/genetic_algorithm.py`: `GeneticAlgorithm.run`, `lap_cut_crossover` |
+| **Continuous-landscape EA** (class exercise) | Tournament selection: pick random individuals and keep the best. The class version uses 2 contenders; this project uses `tournament_size` (default 3) and the lowest race time wins. | `core/genetic_algorithm.py`: `tournament_select` |
+| **De Jong's unified EA framework**, as used in my [object-oriented maze solver](https://github.com/zlouvat/Object-Oriented-Programming---Evolutionary-Algorithms) | Keep representation, fitness and population dynamics in separate parts, so the GA treats fitness as a black box. | `core/strategy.py` (representation), `core/simulator.py` (fitness), `core/genetic_algorithm.py` (population) |
+| **Classic optimization unit** ([Optimizations-Portfolio](https://github.com/zlouvat/Optimizations-Portfolio)) | "Guess and check" as a baseline you can trust, and the reason gradient methods don't fit here: they need a smooth function of continuous variables, and a strategy is made of whole laps and tyre choices. | `core/search.py`: `exhaustive_search` |
+
+### Paper
+
+- Andrea Bonomi, Evelyn Turri, and Giovanni Iacca. 2023. **Evolutionary F1
+  Race Strategy.** In *Genetic and Evolutionary Computation Conference
+  Companion (GECCO '23 Companion)*, Lisbon, Portugal. ACM.
+  [doi:10.1145/3583133.3596349](https://doi.org/10.1145/3583133.3596349) ·
+  [code](https://github.com/bonom/Evolutionary-F1-Race-Strategy)
+
+The paper evolves F1 race strategies with a GA whose fitness is total race
+time. It is tested on lap data from the F1 2021 video game and on tyre data
+from Pirelli. What this project takes from it:
+
+- **Fitness as a sum of per-lap losses.** Their Eq. 1 adds a best lap time and
+  losses for compound, tyre wear, fuel and pit stops. `core/simulator.py` uses
+  the same structure and adds traffic, warm-up, the standing start and track
+  evolution.
+- **Fuel effect of about 0.03 s per kg.** The default `fuel_time_per_kg` in
+  `config.py`. They cite it from the Royal Academy of Engineering (2010),
+  *Formula One Race Strategy*. In real-race mode this value is fitted from the
+  data instead.
+- **Mutation moves.** Change a compound, remove a pit stop, add a pit stop
+  (`mutate_compound`, `mutate_remove_pit`, `mutate_add_pit`). This project
+  adds a fourth move, shifting a pit stop.
+- **Brute force with at most two stops as the baseline** (`core/search.py`).
+- **The two-compound rule** as a hard constraint (`repair` in
+  `core/strategy.py`).
+
+Where this project does things differently:
+
+| | Bonomi et al. (2023) | This project |
+|---|---|---|
+| Genotype | per-lap arrays: compound, fuel load, pit stop | list of stints (compound, laps) + two pit rules |
+| Illegal plans | kept, with a dynamic penalty on fitness | fixed by `repair()` |
+| Crossover | swaps the starting fuel load only (crossover on tyres and pit stops gave infeasible plans) | lap-cut crossover on the plan, then repair |
+| Data | F1 2021 game telemetry; Pirelli tyre parameters | real lap times from FastF1 / OpenF1, fitted per race |
+| Rivals | single car | the real field, with traffic and overtaking |
+| Weather and fuel | rain forecast per lap; fuel load is evolved | dry races only; fixed starting fuel |
+
+### Data and tools
+
+- [FastF1](https://github.com/theOehrly/Fast-F1) and
+  [OpenF1](https://openf1.org): the official timing data, loaded in
+  `realdata/f1_data.py`.
+- [NumPy](https://numpy.org) least squares (`numpy.linalg.lstsq`) for the
+  lap-time fit in `realdata/calibration.py`.
+- [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits): the Bahrain
+  circuit outline in `reporting/visualize.py` (MIT License).
+
 ---
 
 An unofficial student project, not associated with Formula 1 or any team. Timing data via [FastF1](https://github.com/theOehrly/Fast-F1) and [OpenF1](https://openf1.org).

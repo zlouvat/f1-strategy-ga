@@ -218,7 +218,9 @@ class RaceConfig:
     # --- Fuel (fixed load, not evolved) ---------------------------------
     use_fuel: bool = True
     fuel_per_lap_kg: float = 1.85     # kg/lap -> ~105 kg at the start (max is 110)
-    fuel_time_per_kg: float = 0.03    # s of lap time per kg carried
+    fuel_time_per_kg: float = 0.03    # s of lap time per kg carried (the ~0.03 s/kg
+                                      # figure quoted in Bonomi et al. 2023, from the
+                                      # Royal Academy of Engineering 2010)
     fuel_wear_factor: float = 0.30    # +30% tire wear with a full tank
 
     # --- Extra realism --------------------------------------------------

@@ -5,6 +5,11 @@ search.py -- brute-force search, used as ground truth to check the GA
 Only feasible for a small number of pit stops, but it proves whether the GA
 found the true optimum of the simulator. It searches plans only (no pit
 rules), so in reactive mode it checks the plan part of the GA's answer.
+
+Background: Bonomi et al. (2023) use the same kind of baseline, a brute force
+limited to at most two pit stops, to check their GA. It is also the "guess
+and check" method from the class's classic-optimization unit, run over every
+legal plan instead of a grid of x values.
 """
 
 from __future__ import annotations
